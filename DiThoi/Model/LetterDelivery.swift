@@ -568,6 +568,21 @@ struct LetterMoment {
     /// Every place a condition could still name: the waypoints' cities and the
     /// stops on the itinerary.
     var knownPlaces: Set<String> = []
+    /// The stops they said they weren't going to. Still on the trip, so not
+    /// "gone", but nothing sealed to one opens unless they go after all.
+    var skippedStampCodes: Set<String> = []
+    /// Cities whose every stamp was skipped. Bangkok skipped on the way home
+    /// is still Bangkok on the way out.
+    var skippedCities: Set<String> = []
+
+    /// Whether a condition is waiting on a stop they skipped.
+    func waitsOnSkippedStop(_ condition: LetterCondition) -> Bool {
+        switch condition {
+        case .stamp(let code): skippedStampCodes.contains(code)
+        case .place(let name): skippedCities.contains(name)
+        default: false
+        }
+    }
 }
 
 extension LetterCondition {
@@ -598,6 +613,7 @@ extension LetterCondition {
     /// will not happen again. The picker greys those out rather than accepting
     /// a letter that would silently never open.
     func canStillFire(_ moment: LetterMoment) -> Bool {
+        guard !moment.waitsOnSkippedStop(self) else { return false }
         switch self {
         case .place(let name):
             // Gone from the trip is not the same as not reached yet, and until
@@ -621,6 +637,7 @@ extension LetterCondition {
     /// Why it can't, in the words J9 uses on the greyed-out chip.
     func deadReason(_ moment: LetterMoment) -> String? {
         guard !canStillFire(moment) else { return nil }
+        if moment.waitsOnSkippedStop(self) { return "they skipped it" }
         switch self {
         case .place(let name):
             return moment.knownPlaces.isEmpty || moment.knownPlaces.contains(name)

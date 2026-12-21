@@ -133,9 +133,10 @@ struct StampEarnedView: View {
     /// I5 · the ending starts here. The last stamp is not a bigger version of
     /// the others — it is the one that says there are no more.
     private var isLast: Bool {
-        store.orderedStamps.count > 0
-            && store.earnedStamps.count == store.orderedStamps.count
-            && stamp.index == store.orderedStamps.last?.index
+        // By date, not by number: skipped stops don't count, and one of them
+        // can hold the last number.
+        store.trailIsComplete
+            && stamp.id == store.earnedStamps.max { ($0.earnedOn ?? .distantPast) < ($1.earnedOn ?? .distantPast) }?.id
     }
 
     private var countLine: String {

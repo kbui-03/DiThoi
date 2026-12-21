@@ -12,6 +12,7 @@ struct MomentsView: View {
     @Environment(\.isReadOnly) private var isReadOnly
     @State private var composing = false
     @State private var editing: Moment?
+    @State private var reading: Moment?
     @State private var deleted: Moment?
     @State private var kept: Moment?
     /// One day's moments only, when opened from that day.
@@ -44,9 +45,9 @@ struct MomentsView: View {
                 Aside(text: "Anything worth keeping that isn't a stamp goes here, and prints in your book, beside the days it happened.",
                       size: 12.5)
             } else {
-                // Until it has been used once; tapping edits, there is no open.
+                // Until it has been used once.
                 if canMark, store.showsHint(.moment) {
-                    Aside(text: "Tap one to edit it; hold it to delete.", size: 11.5)
+                    Aside(text: "Tap one to read it; hold it to edit or delete.", size: 11.5)
                         .padding(.bottom, Space.s2)
                 }
                 // Built once per pass and handed down — a derived value read
@@ -66,13 +67,14 @@ struct MomentsView: View {
 
                     ForEach(group.moments) { moment in
                         Button {
-                            editing = moment
+                            // Nothing to read in one never written up.
+                            if moment.isUnfinished, canMark { editing = moment } else { reading = moment }
                             store.learned(.moment)
                         } label: {
                             MomentRow(moment: moment, showsPlace: false)
                         }
                         .buttonStyle(.plain)
-                        .disabled(!canMark)
+                        .accessibilityHint("Opens it")
                         .modifier(MomentRowMenu(canEdit: canMark,
                                                 onEdit: { editing = moment; store.learned(.moment) },
                                                 onDelete: {
@@ -91,6 +93,9 @@ struct MomentsView: View {
         }
         .sheet(item: $editing) { moment in
             MomentComposerView(editing: moment) { deleted = $0 }
+        }
+        .sheet(item: $reading) { moment in
+            MomentReadView(moment: moment) { deleted = $0 }
         }
         .momentUndo($deleted)
         .spotKept($kept)

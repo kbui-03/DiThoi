@@ -66,7 +66,7 @@ compute the number.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│  Features/          41 screens, grouped by tab                 │
+│  Features/          43 screens, grouped by tab                 │
 │  Arrival · Today · Letters · Trail · Money · Book · Papers     │
 │  Home (the observer's three) · Trips (the shelf)               │
 └───────────────────────────┬──────────────────────────────────┘
@@ -707,6 +707,7 @@ I/O, fully testable.
 | Data | Rule | Why |
 |---|---|---|
 | expenses, stamps, settlements, day plans, show-this cards | union by id, later `updatedAt` wins | append-only in practice, so a union never loses a line; `deletedAt` is a tombstone so a delete can beat a concurrent edit |
+| stamps, on top of that | an earned copy is kept over a later unearned one (`mergedKeepingArrivals`) | one phone stands in Huế at ten, the other skips it or only drags a stop (which renumbers) at five past; later-wins took the arrival back with its letter still open. A removal still wins |
 | settings | whole-document LWW | dates/budget/currency are set together on one screen; a half-and-half result is a trip neither chose |
 | itinerary | whole-document LWW, loser announced | per-segment merge of an ordered list with day offsets produces nonsense |
 | meeting point | LWW, **always** announced | a silently replaced meeting point is how two people end up in different parts of a city |
@@ -1267,7 +1268,31 @@ sorted every live stamp by plan position, so an earned stamp whose stop was
 removed went to `Int.max` — the end of the trail, behind places nobody has
 reached — and dragging a stop behind an earned one reordered history. The trail
 is where they have been and then where they are going: earned by `earnedOn`,
-the rest by plan.
+the rest by plan. A skipped stamp sorts among the earned ones by `skippedOn`:
+it is something that has happened.
+
+**A stop they didn't go to is skipped, not removed.** `nextStamp` was strictly
+the first unearned stamp, so one stop they gave up on blocked every later one,
+and every letter sealed to one, until somebody opened the editor and deleted
+it. `Stamp.skippedOn` is the answer: unearned, not ahead. `isAhead` (not
+earned, not skipped) is what `nextStamp`, the orphan list and the removal rules
+ask; `!earned` alone is the old bug. What follows from it:
+
+- `skip(_:)` is refused for the observer, on a closed trip and before departure
+  (`canSkip`), when a stop they won't make is a change to the plan. The verb is
+  `skipVerb`: "We didn't go" once its days have begun, "We're not going" before.
+- **Skipped stops don't count towards the last stamp.** `trailIsComplete` is
+  something earned and nothing ahead, so a trail skipped whole has no last
+  stamp. Skipping the final stop left can therefore open the last letter:
+  `lettersOpening(onSkipping:)` is asked first and `skipMessage` says so.
+- **Arriving always wins.** `arrive(at:)` clears `skippedOn`. `putBack` is
+  refused once the last letter has opened (`canPutBack`), `appendCost`'s rule:
+  the trail would stop being finished under a letter somebody has read.
+- **The plan can still have them there.** A `.place` letter also opens on the
+  itinerary's say-so, so `letterMoment` blanks the city while it is a skipped
+  one, and a letter that opens on those days gets no `openedPlace`. A city
+  skipped once and visited by another stamp isn't skipped (`skippedCities`).
+- `skippedOn` moves with the dates (`TripShift.stamps`).
 
 **A stamp whose stop is gone is listed, not left.** Removing a stop takes its
 stamps, but a merge can still strand one: the other phone removes the stop
@@ -1290,6 +1315,20 @@ and after every itinerary edit, without touching `updatedAt`, because both
 phones read the same list. The list is a closure on the store (`cityList`), so
 2.8 MB is read the first time it is wanted and the checks hand in a fixture.
 GeoNames is CC BY 4.0: the credit at the bottom of Settings *is* the licence.
+
+**What the list doesn't know, somebody can point at.** A camp or a village
+under 15,000 people had no position until they stood in it. `PlaceStopView` is a
+map under a fixed cross, reached from "place it" on the trail and in the
+itinerary sheets (`OnTheMapLine`). It is a full-screen cover, because dragging
+a map inside a sheet fights the gesture that closes it. It opens on
+`placingStart`, the nearest stop along the plan in the same country or that
+country's biggest city, and "It's here" stays disabled until the map has moved:
+the opening centre is somewhere else, not an answer. The centre is tracked
+continuously, or a tap while the map is still gliding would keep the spot it
+left; the town line waits for it to rest, because it walks the whole list.
+`updateWaypoint(_:placedAt:)` is an edit and stamps `updatedAt`, unlike the
+backfill: the other phone can't work this one out. Changing the city drops a
+placed position, since it was the old city's.
 
 **`kilometresTravelled` skips waypoints with no position; it used to zero them.**
 `Stamp.kilometres(to:)` answers 0 when *either* end is unlocated, so one
@@ -1363,6 +1402,16 @@ obvious about it:
   Bangkok home are two groups. A group's id is borrowed from its first moment,
   never minted in the build.
 
+- **Tapping a moment reads it.** It opened the editor, so looking at a
+  photograph meant a keyboard and a delete button. `MomentReadView` is the
+  photo, the line, the place and a small map, with "edit" in the corner only
+  where `canMark` says so; holding a row still edits or deletes. An unfinished
+  moment has nothing to read, so a tap still opens its editor, except where it
+  can't be edited.
+- **The list is a record, not a control.** `momentsSection` was behind
+  `!isReadOnly`, so the shelf's trail listed no moments at all. The section
+  shows to anyone but the observer whenever there is something in it; making,
+  editing and deleting ask `canMark`.
 - **An unfinished moment is derived** (`isUnfinished`: no words, no photo) —
   what one-tap "just keep the spot" makes. `printedMoments` leaves them out, so
   the book's pagination agrees by construction, and `PrintReadiness` names them.
@@ -2062,7 +2111,7 @@ permanent lines on screens used fifty times. Each shows until its gesture has
 been used once: `hintsLearned`, a set of `UsageHint` on the snapshot, this
 phone's, never on the payload, and carried through `beginNextTrip` like
 `customTags`, because it is the person who learned it. `resetTrip()` clears it.
-The trail's line said "open"; tapping a moment edits it.
+The trail's says "read": a tap reads a moment, a hold edits or deletes it.
 
 ### 5.2 What the lock is in front of, and why it is a rule
 
@@ -2326,7 +2375,14 @@ To reach a screen without walking a flow (`#if DEBUG`, out of Release):
 xcrun simctl launch <device> com.lovedones.dithoi -resetTrip -screen money
 ```
 
-83 routes. `trip` is Papers' Trip screen. `meetingpointpinned` and
+86 routes. `readmoment` is a moment opened from the trail (with a photograph
+under `-seedJournal`), `placestop` the map that places a stop (Tha Ton, which
+the city list doesn't know), and `archivedtrail` the trail as the shelf opens
+it. `-skip CNX,HUE` says they didn't go to those stamps and `-unplaced HUE`
+takes a position away, both after the seeds and both needing
+`-seedItinerary`; `-lastLetter` adds a letter sealed to the last stamp to
+`-seedLetters`; `-title` is what `addstop` has typed; `-bottom` opens every
+scroll view at its end, for what sits below the fold. `trip` is Papers' Trip screen. `meetingpointpinned` and
 `separatedpinned` seed a meeting point pinned at Wat Phra Singh's north gate;
 set the simulator south-west of it (`simctl location <dev> set 18.7840,98.9770`)
 and Separated reads "north-east of you". `separated` with `-seedItinerary` and
@@ -2436,7 +2492,7 @@ Three traps in the routes themselves, all learned the hard way:
   same argument applies to any conditional warning: a route that can only reach
   the quiet branch signs the screen off having never shown the loud one.
 
-113 screenshots — most screens, some at accessibility sizes — are in
+127 screenshots — most screens, some at accessibility sizes — are in
 [Screenshots/](../Screenshots), at the repository root.
 
 **A Simulator window can stop repainting while the device is fine.** After a
@@ -2960,7 +3016,9 @@ date in a ring — the printed record of where they stood looked lesser than the
 moment. One view for both, proportioned off the 186-point seal; the book passes a
 `dateSize`, since a proportional date on a 65-unit seal prints at about five
 points. The city goes under each seal, which took the fourth row:
-`stampsPerPage` is 12.
+`stampsPerPage` is 12. Under "Everywhere you stood" the page says which stops
+they skipped (`skippedLine`): up to three by name, then a count, and never a
+city another stamp was earned or is still ahead in.
 
 **The day page's text is proven to fit, not hoped.** `DayTextPage` holds the
 page's geometry: a fixed text box, the rules and footer around it, and the type

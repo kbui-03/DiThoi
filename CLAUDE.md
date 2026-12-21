@@ -36,7 +36,7 @@ DiThoi/Model/      TripStore, Models, SampleTrip (commented out), TripShape,
                    Ritual, LetterDelivery, TripLibrary, DayFacts, LinePrompts,
                    BookScrub, Postcard, AmountEntry, LedgerExport
 DiThoi/Design/     Components, AppLock, ReadOnly
-DiThoi/Features/   41 screens grouped by tab, incl. Arrival/, Home/ and Trips/
+DiThoi/Features/   43 screens grouped by tab, incl. Arrival/, Home/ and Trips/
 DiThoi/Root/       RootView (MainTabs, HomeTabs, KeptTab, ClassicalTabBar),
                    DebugScreens, AppShortcuts, ShareAcceptance,
                    OrientationLock, WidgetGallery
@@ -47,26 +47,27 @@ DiThoiWidget/      WidgetBundle, DayWidget (timeline), MarkMomentControl (iOS 18
 docs/              README, architecture, expansion, CHANGELOG; archive/
 Tools/             run-checks.sh, CheckTrip.swift, VerifyTrip.swift,
                    render-icons.sh, RenderIcons, build-cities.sh
-Screenshots/       113 files: most screens, some at AX sizes
+Screenshots/       127 files: most screens, some at AX sizes
 ```
 
-About 33k lines of Swift, no third-party dependencies. Not every model rule is in a
+About 48k lines of Swift, 9k of them checks, no third-party dependencies. Not every model rule is in a
 check: `Features/` and `Root/` aren't compiled by the checks.
 
 ## Before you change anything
 
 ```bash
-./Tools/run-checks.sh          # 1,866 model assertions, macOS, no simulator
+./Tools/run-checks.sh          # 1,913 model assertions, macOS, no simulator
 ./Tools/render-icons.sh        # regenerates the icon set and re-tests actool
 ```
 
 - Run the checks after touching `Model/` or `Shared/`. They also run two stores
   against one loopback box, which is how sync is verified with no account. (§6.1)
 - Reach any screen with `xcrun simctl launch <device> com.lovedones.dithoi
-  -resetTrip -screen <route>`. There are 83 routes, plus `-day N` (zero or
+  -resetTrip -screen <route>`. There are 86 routes, plus `-day N` (zero or
   negative allowed), `-seedItinerary`, `-seedJournal`, `-seedSpending`,
   `-seedLetters` (with `-openLetter`), `-noBudget`, `-planned`, `-seedPreTrip`,
-  `-featuresOff a,b`, `-meetingDaysAgo N`, `-seedMeetingHistory` and `-clock HH:mm`. The empty states are half of what there is to look at, which is
+  `-featuresOff a,b`, `-skip CODES`, `-unplaced CODES`, `-lastLetter`,
+  `-bottom`, `-meetingDaysAgo N`, `-seedMeetingHistory` and `-clock HH:mm`. The empty states are half of what there is to look at, which is
   why seeding is a flag, not a route. (§6.2)
 - **Take the screenshots.** Eleven rounds of fully green checks have sat over a
   screen that was wrong. (§6.3)
@@ -216,13 +217,23 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
 - `waypoints(forSegment:)` is plural, and the editor offers another stamp
   whenever `appendCost()` allows. Never use `.first`. (§3.9)
 - `index` is derived by `reflowWaypoints()`, which re-stamps `updatedAt`.
-  Renumbering is an edit. Earned stamps come first, by `earnedOn`; the rest
-  follow the plan. (§3.9)
+  Renumbering is an edit. Earned and skipped stamps come first, by date; the
+  rest follow the plan. (§3.9)
+- A stop they didn't go to is `skippedOn`, not removed. "Still to come" is
+  `isAhead`, never `!earned`. Skipped stops don't count towards the last stamp
+  (`trailIsComplete`), and skipping the final one says first that it opens the
+  last letter. (§3.9)
+- Arriving outranks a skip and any later unearned copy: stamps merge through
+  `mergedKeepingArrivals`. Only a removal beats an arrival. (§3.5, §3.9)
+- While the plan has them in a skipped city, no `.place` letter opens there and
+  no letter says it opened there. (§3.9)
 - `orphanedWaypoints` is the editor's repair list; `attachWaypoint` is the
   only way back onto a stop. (§3.9)
 - A typed waypoint's position comes from `CityPositions`, inside its stop's
   country only. The backfill fills blanks without an edit; `arrive(at:)`
   still only fills a blank. The settings credit is the licence. (§3.9)
+- A stop the list doesn't know is placed by hand (`PlaceStopView`), which is an
+  edit and syncs. "It's here" waits until the map has moved. (§3.9)
 - Waypoints stay a tombstoned collection, never nested in `Segment`. (§3.9)
 - An earned waypoint is immutable. Removing one a letter names is confirmed,
   with the letter named. Removing the last unearned one is refused. (§3.9)
@@ -242,6 +253,10 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
 - "Mark a moment" is at the top of the trail. Outside the app it's App
   Intents, never the icon's quick-action menu. `RootView` reads the inbox and
   drops what it can't act on. (§3.10, §5)
+- Tapping a moment reads it (`MomentReadView`); holding edits or deletes. An
+  unfinished one opens the editor where it can be edited. (§3.10)
+- The trail lists its moments on a read-only or closed trip. Only making,
+  editing and deleting ask `canMark`; only the observer sees none. (§3.10)
 - Deleting a moment leaves the photo to the prune, which is what makes undo
   work. `MomentUndo` withdraws on background. (§3.10)
 - The inline map is a door (`allowsHitTesting(false)`); `TrailMapView` is the
@@ -472,7 +487,8 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
   first, and nothing grows above the picture row. (§8.2)
 - Moments are packed by weight in `build`, and spreads carry their ids. They
   print with their country, short groups riding on the opener. (§8.2)
-- A missed night leaves a line, not a gap. (§8.2)
+- A missed night leaves a line, not a gap. The stamps page names the stops
+  they skipped, `skippedLine`. (§8.2)
 - The day page's text is proven to fit in CoreText at every size. The occasion
   and footer facts are inside that proof. (§8.2)
 - `DayFacts` is not cached, and the tags win the shared line. (§8.2)

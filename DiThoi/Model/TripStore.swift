@@ -963,7 +963,8 @@ final class TripStore: ObservableObject {
         // sealed to the last stamp opens on the spot, for good.
         var refusal: String?
         let remaining = stamps.live.filter { !goingIDs.contains($0.id) }
-        if !going.isEmpty, !remaining.isEmpty, remaining.allSatisfy(\.earned),
+        if going.contains(where: \.isAhead), remaining.contains(where: \.earned),
+           !remaining.contains(where: \.isAhead),
            letters.contains(where: { $0.condition == .finalStamp && !$0.isDraft && !$0.isOpen }) {
             refusal = "This holds the last stamps nobody has stood in. Removing it opens the letter sealed to the last stamp, right here, and that can't be taken back."
         }
@@ -2352,8 +2353,11 @@ final class TripStore: ObservableObject {
     /// already opened by the time anybody reads this.
     var nextLetterLine: String? {
         guard !isObserver, features.letters else { return nil }
+        let moment = letterMoment
         let waiting = Set(letters.filter {
             $0.isSealed && !$0.isOpen && !$0.secretCondition && $0.condition != .nextOnline
+                // Never "opens in Huế" once they have said they aren't going.
+                && !moment.waitsOnSkippedStop($0.condition)
         }.map(\.id))
         guard !waiting.isEmpty,
               let next = letterSchedule.placements
@@ -2437,18 +2441,23 @@ final class TripStore: ObservableObject {
 
     /// Everything a condition needs to decide, gathered once.
     var letterMoment: LetterMoment {
-        LetterMoment(
+        // A place letter also opens on the itinerary's own say-so, on the days
+        // the plan puts them there. Not in a stop they said they skipped.
+        let skippedCities = self.skippedCities
+        return LetterMoment(
             dayNumber: dayNumber,
-            city: currentCity,
+            city: skippedCities.contains(currentCity) ? "" : currentCity,
             earnedStampCodes: Set(earnedStamps.map(\.code)),
             earnedStampCities: Set(earnedStamps.map(\.city)),
-            allStampsEarned: !orderedStamps.isEmpty && earnedStamps.count == orderedStamps.count,
+            allStampsEarned: trailIsComplete,
             justArrived: false,
             // What the trip still has, so a condition naming something that was
             // removed can be told from one that simply hasn't happened yet.
             knownStampCodes: Set(orderedStamps.map(\.code)),
             knownPlaces: Set(orderedStamps.map(\.city))
-                .union(itinerary.allSegments.flatMap(\.places))
+                .union(itinerary.allSegments.flatMap(\.places)),
+            skippedStampCodes: Set(skippedStamps.map(\.code)),
+            skippedCities: skippedCities
         )
     }
 
@@ -2605,7 +2614,7 @@ final class TripStore: ObservableObject {
             // Where the *condition* was met, not where the itinerary says they
             // are: a letter keyed to one city can fire on a day the plan puts
             // them in the next one, and this place goes in the book.
-            letters[index].openedPlace = place(satisfying: letters[index].condition) ?? currentCity
+            letters[index].openedPlace = place(satisfying: letters[index].condition) ?? openingPlace
             opened.append(letters[index])
         }
         return opened
@@ -2618,9 +2627,23 @@ final class TripStore: ObservableObject {
         switch condition {
         case .place(let name): name
         case .stamp(let code): earnedStamps.first { $0.code == code }?.city
-        case .finalStamp: earnedStamps.last?.city
+        case .finalStamp: skippingFinishedTheTrail ? nil : earnedStamps.last?.city
         case .day, .nextOnline, .hidden: nil
         }
+    }
+
+    /// Where they are, by the plan — unless the plan has them in a stop they
+    /// said they skipped, when nobody knows and the letter names nowhere.
+    private var openingPlace: String? {
+        skippedCities.contains(currentCity) ? nil : currentCity
+    }
+
+    /// The last thing said about the trail was "we didn't go", not an arrival,
+    /// so a letter sealed to the last stamp isn't opening at that stamp.
+    private var skippingFinishedTheTrail: Bool {
+        guard let arrived = earnedStamps.compactMap(\.earnedOn).max(),
+              let skipped = skippedStamps.compactMap(\.skippedOn).max() else { return false }
+        return skipped > arrived
     }
 
     /// J10 · written, sealed, and never fired. There is no control that re-keys
@@ -2655,7 +2678,136 @@ final class TripStore: ObservableObject {
 
     var earnedStamps: [Stamp] { stamps.live.filter(\.earned).sorted { $0.index < $1.index } }
     var orderedStamps: [Stamp] { stamps.live.sorted { $0.index < $1.index } }
-    var nextStamp: Stamp? { orderedStamps.first { !$0.earned } }
+    /// The next one still to come. A skipped stop is stepped over: it used to
+    /// hold every later stamp, and every letter sealed to one, until somebody
+    /// found the itinerary editor and removed it.
+    var nextStamp: Stamp? { orderedStamps.first(where: \.isAhead) }
+    var skippedStamps: [Stamp] { orderedStamps.filter(\.skipped) }
+
+    /// Every stop they went to is stamped, and there are none to come.
+    ///
+    /// Skipped ones don't count, so a letter sealed to the last stamp opens on
+    /// the last one they do reach. Something has to be earned: a trail where
+    /// every stop was skipped has no last stamp.
+    var trailIsComplete: Bool {
+        let all = orderedStamps
+        return all.contains(where: \.earned) && !all.contains(where: \.isAhead)
+    }
+
+    private var skippedCities: Set<String> {
+        let live = stamps.live
+        return Set(live.filter(\.skipped).map(\.city))
+            .subtracting(live.filter { !$0.skipped }.map(\.city))
+    }
+
+    // MARK: - Skipping a stop
+
+    /// Whether "we didn't go" can be said of this stamp. Never from home, never
+    /// on a closed trip, and not before departure, when a stop they won't make
+    /// is a change to the plan and belongs in the editor.
+    func canSkip(_ stamp: Stamp) -> Bool {
+        !isObserver && isLive && !isBeforeDeparture
+            && stamps.live.contains { $0.id == stamp.id && $0.isAhead }
+    }
+
+    /// "We didn't go", or "We're not going" while its days are still to come.
+    func skipVerb(_ stamp: Stamp) -> String {
+        if let segment = segment(for: stamp), segment.startDay > dayNumber { return "We're not going" }
+        return "We didn't go"
+    }
+
+    /// The letters that open the moment this stamp is skipped: the ones sealed
+    /// to the last stamp, when this is all that is left of the trail.
+    func lettersOpening(onSkipping stamp: Stamp) -> [Letter] {
+        guard canSkip(stamp), features.letters else { return [] }
+        let others = stamps.live.filter { $0.id != stamp.id }
+        guard others.contains(where: \.earned), !others.contains(where: \.isAhead) else { return [] }
+        return letters.filter { $0.condition == .finalStamp && $0.isSealed && !$0.isOpen }
+            .sorted { $0.number < $1.number }
+    }
+
+    /// What skipping costs and what it sets off, for the question that asks.
+    ///
+    /// Letters are named the way the editor names them when a stamp is removed,
+    /// and a withheld condition stays withheld.
+    func skipMessage(_ stamp: Stamp) -> String {
+        var parts: [String] = []
+        let next = orderedStamps.first { $0.isAhead && $0.id != stamp.id }
+        parts.append(next.map { "The stamp stays unearned and the trail moves on to \($0.city)." }
+                     ?? "The stamp stays unearned. It's the last stop on the trail.")
+
+        // A letter sealed to the city, not the code, can still open at another
+        // stamp there.
+        let elsewhere = stamps.live.contains { $0.id != stamp.id && $0.city == stamp.city && !$0.skipped }
+        let lost = lettersDepending(on: stamp).filter { letter in
+            guard features.letters, letter.isSealed, !letter.isOpen else { return false }
+            if case .place = letter.condition { return !elsewhere }
+            return true
+        }
+        if lost.contains(where: \.secretCondition) {
+            parts.append("Something sealed is waiting on it, and won't open unless you go.")
+        } else if !lost.isEmpty {
+            let numbers = lost.map(\.numberLabel).joined(separator: ", ")
+            parts.append(lost.count == 1
+                         ? "Letter \(numbers) opens there, and won't open unless you go."
+                         : "Letters \(numbers) open there, and won't open unless you go.")
+        }
+
+        let opening = lettersOpening(onSkipping: stamp)
+        if opening.contains(where: \.secretCondition) {
+            parts.append("Something sealed opens now, and that can't be taken back.")
+        } else if !opening.isEmpty {
+            parts.append("The \(opening.count == 1 ? "letter" : "letters") sealed to the last stamp \(opening.count == 1 ? "opens" : "open") now, and that can't be taken back.")
+        }
+        parts.append("If you go after all, tap its stamp.")
+        return parts.joined(separator: " ")
+    }
+
+    /// They didn't go. Returns whatever opened, which is only ever the letters
+    /// `skipMessage` warned about, plus anything already due.
+    @discardableResult
+    func skip(_ stamp: Stamp) -> [Letter] {
+        guard canSkip(stamp), let index = stamps.firstIndex(where: { $0.id == stamp.id }) else { return [] }
+        stamps[index].skippedOn = now
+        stamps[index].updatedAt = now
+        reflowWaypoints()
+        return openDueLetters().sorted { $0.number < $1.number }
+    }
+
+    /// Whether a skipped stamp can go back to being ahead. Not once a letter
+    /// sealed to the last stamp has opened: `appendCost`'s rule, because the
+    /// trail would stop being finished under a letter somebody has read.
+    /// Arriving is always allowed.
+    func canPutBack(_ stamp: Stamp) -> Bool {
+        guard !isObserver, isLive, stamps.live.contains(where: { $0.id == stamp.id && $0.skipped }) else { return false }
+        return !(trailIsComplete && letters.contains { $0.condition == .finalStamp && $0.isOpen })
+    }
+
+    @discardableResult
+    func putBack(_ stamp: Stamp) -> Bool {
+        guard canPutBack(stamp), let index = stamps.firstIndex(where: { $0.id == stamp.id }) else { return false }
+        stamps[index].skippedOn = nil
+        stamps[index].updatedAt = now
+        reflowWaypoints()
+        return true
+    }
+
+    /// "You didn't go to Huế or Pai.", for the book's stamps page. Counted past
+    /// three, because it prints on one line of a fixed page.
+    var skippedLine: String? {
+        var cities: [String] = []
+        // Bangkok skipped on the way home was still been to on the way out.
+        let missed = skippedCities
+        for stamp in skippedStamps where missed.contains(stamp.city) && !cities.contains(stamp.city) {
+            cities.append(stamp.city)
+        }
+        switch cities.count {
+        case 0: return nil
+        case 1: return "You didn't go to \(cities[0])."
+        case 2, 3: return "You didn't go to \(cities.dropLast().joined(separator: ", ")) or \(cities.last!)."
+        default: return "\(Formatting.spelledCount(cities.count, "stop")) you didn't go to."
+        }
+    }
 
     /// The stop a waypoint belongs to.
     ///
@@ -2728,19 +2880,21 @@ final class TripStore: ObservableObject {
     /// re-stamped. Without that the other phone merges the new order back out.
     ///
     /// The earned ones come first, in the order they were earned: the trail is
-    /// where they have been, then where they are going. Ordering them by plan
+    /// where they have been, then where they are going. A skipped one sits
+    /// among them, where they passed it by. Ordering them by plan
     /// too sent an earned stamp to the end of the trail the moment its stop was
     /// removed, behind places nobody has reached.
     func reflowWaypoints() {
         var positions: [UUID: Int] = [:]
         for (offset, segment) in itinerary.allSegments.enumerated() { positions[segment.id] = offset }
-        let earned = stamps.live.filter(\.earned).sorted {
-            ($0.earnedOn ?? .distantPast, $0.index) < ($1.earnedOn ?? .distantPast, $1.index)
+        let behind = stamps.live.filter { !$0.isAhead }.sorted {
+            ($0.earnedOn ?? $0.skippedOn ?? .distantPast, $0.index)
+                < ($1.earnedOn ?? $1.skippedOn ?? .distantPast, $1.index)
         }
-        let ahead = stamps.live.filter { !$0.earned }.sorted {
+        let ahead = stamps.live.filter(\.isAhead).sorted {
             planPosition(of: $0, in: positions) < planPosition(of: $1, in: positions)
         }
-        let live = earned + ahead
+        let live = behind + ahead
         var wanted: [UUID: Int] = [:]
         for (offset, stamp) in live.enumerated() { wanted[stamp.id] = offset + 1 }
         for index in stamps.indices {
@@ -2760,7 +2914,7 @@ final class TripStore: ObservableObject {
     /// letter sealed to the last stamp shut — so the editor lists them, and
     /// each one is put on a stop or let go.
     var orphanedWaypoints: [Stamp] {
-        orderedStamps.filter { !$0.earned && segment(for: $0) == nil }
+        orderedStamps.filter { $0.isAhead && segment(for: $0) == nil }
     }
 
     /// Puts a waypoint on a stop. Refuses an earned one, which is a record.
@@ -2841,14 +2995,14 @@ final class TripStore: ObservableObject {
     /// thing to confirm.
     ///
     /// The mirror of `appendCost`'s refusal. `.finalStamp` means "every
-    /// waypoint earned", so removing the last *unearned* one completes the
+    /// waypoint earned or skipped", so removing the last one *ahead* completes the
     /// trail, and every letter sealed to the last stamp opens on the spot with
     /// `openedOn` and `openedPlace` written for good.
     func removalRefusal(ofWaypoint stamp: Stamp) -> String? {
-        guard !stamp.earned else { return nil }
+        guard stamp.isAhead else { return nil }
         let live = stamps.live
-        let unearned = live.filter { !$0.earned }
-        guard unearned.count == 1, unearned.first?.id == stamp.id, live.count > 1 else { return nil }
+        let ahead = live.filter(\.isAhead)
+        guard ahead.count == 1, ahead.first?.id == stamp.id, live.contains(where: \.earned) else { return nil }
         let waiting = letters.filter { $0.condition == .finalStamp && !$0.isDraft && !$0.isOpen }
         guard !waiting.isEmpty else { return nil }
         return "This is the last stop nobody has stood in. Removing it opens the letter sealed to the last stamp, right here, and that can't be taken back."
@@ -2975,6 +3129,49 @@ final class TripStore: ObservableObject {
         return position(ofCity: city, inCountry: leg.country)
     }
 
+    /// The country a stamp's stop is in, or nil when its stop is gone.
+    func country(ofWaypoint stamp: Stamp) -> String? {
+        guard let id = segment(for: stamp)?.id else { return nil }
+        return legs.first { $0.segments.contains { $0.id == id } }?.country
+    }
+
+    /// Where the map opens to place a stop nobody has a position for: the
+    /// nearest stop along the plan that has one, in the same country, or that
+    /// country's biggest city. Only somewhere to start looking; nothing is
+    /// placed until somebody says so.
+    ///
+    /// - Parameter segmentID: the stop being placed. Nil for one not made yet,
+    ///   which goes on the end.
+    func placingStart(inCountry country: String, segmentID: UUID?) -> (position: CityPositions.Position, isNearby: Bool)? {
+        let key = CountryFacts.normalise(country)
+        let stops = legs.filter { CountryFacts.normalise($0.country) == key }.flatMap(\.segments)
+        let here = stops.firstIndex { $0.id == segmentID } ?? stops.count
+        let byDistance = stops.enumerated().filter { $0.offset != here }
+            .sorted { (abs($0.offset - here), $0.offset) < (abs($1.offset - here), $1.offset) }
+        for (_, stop) in byDistance {
+            if let stamp = waypoints(forSegment: stop.id).first(where: \.hasLocation) {
+                return (.init(latitude: stamp.latitude, longitude: stamp.longitude), true)
+            }
+            if let found = stop.places.lazy.compactMap({ self.position(ofCity: $0, inCountry: country) }).first {
+                return (found, true)
+            }
+        }
+        return cityList()?.largest(inCountry: country).map { ($0, false) }
+    }
+
+    /// "22 km north-east of Fang": where a point is, off the bundled list, so
+    /// it answers with no signal and no map tiles. Nil in a country the list
+    /// doesn't know.
+    func nearestTownLine(to position: CityPositions.Position, inCountry country: String) -> String? {
+        guard let town = cityList()?.nearest(to: position, inCountry: country) else { return nil }
+        let km = Geo.kilometres(town.position.latitude, town.position.longitude,
+                                position.latitude, position.longitude)
+        guard km >= 1 else { return "In \(town.name), or as good as." }
+        let way = Geo.compassPoint(town.position.latitude, town.position.longitude,
+                                   position.latitude, position.longitude)
+        return "\(Formatting.decimal(km.rounded(), places: 0)) km \(way) of \(town.name)."
+    }
+
     /// Where the plan goes, as far as the city list knows: every stop's places,
     /// in plan order, looked up inside the stop's own country.
     ///
@@ -3014,7 +3211,8 @@ final class TripStore: ObservableObject {
     /// Gives a stop a waypoint. `nil` when it is refused.
     @discardableResult
     func addWaypoint(code: String, city: String, arrivalNote: String,
-                     toSegment segmentID: UUID) -> Stamp? {
+                     toSegment segmentID: UUID,
+                     placedAt: CityPositions.Position? = nil) -> Stamp? {
         guard !isObserver else { return nil }
         guard appendCost().refused == false else { return nil }
         let trimmedCode = code.trimmingCharacters(in: .whitespaces).uppercased()
@@ -3031,7 +3229,9 @@ final class TripStore: ObservableObject {
                           index: (stamps.map(\.index).max() ?? 0) + 1,
                           arrivalNote: arrivalNote.trimmingCharacters(in: .whitespacesAndNewlines),
                           segmentID: segmentID, updatedAt: now)
-        if let found = position(ofCity: trimmedCity, onSegment: segmentID) {
+        // Placed by hand wins: somebody was only asked because the list had
+        // no answer.
+        if let found = placedAt ?? position(ofCity: trimmedCity, onSegment: segmentID) {
             stamp.latitude = found.latitude
             stamp.longitude = found.longitude
         }
@@ -3053,7 +3253,8 @@ final class TripStore: ObservableObject {
     /// that lives in a view isn't one.
     @discardableResult
     func updateWaypoint(_ id: UUID, code: String? = nil, city: String? = nil,
-                        arrivalNote: String? = nil) -> Bool {
+                        arrivalNote: String? = nil,
+                        placedAt: CityPositions.Position? = nil) -> Bool {
         guard !isObserver else { return false }
         guard let index = stamps.firstIndex(where: { $0.id == id }), !stamps[index].isDeleted else { return false }
         guard waypointIsLocked(stamps[index]) == nil else { return false }
@@ -3084,6 +3285,12 @@ final class TripStore: ObservableObject {
             let found = position(ofCity: newCity, onSegment: segment(for: stamps[index])?.id)
             stamps[index].latitude = found?.latitude ?? 0
             stamps[index].longitude = found?.longitude ?? 0
+        }
+        // After the city, whose change clears the old position. An edit like
+        // any other, so it reaches the other phone.
+        if let placedAt {
+            stamps[index].latitude = placedAt.latitude
+            stamps[index].longitude = placedAt.longitude
         }
         if let arrivalNote {
             stamps[index].arrivalNote = arrivalNote.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3141,6 +3348,8 @@ final class TripStore: ObservableObject {
         guard !isObserver else { return [] }
         guard let index = stamps.firstIndex(where: { $0.id == stamp.id }), !stamps[index].earned else { return [] }
         stamps[index].earnedOn = now
+        // They went after all.
+        stamps[index].skippedOn = nil
         // A waypoint somebody typed has no coordinate, so it draws nowhere on
         // the map and adds nothing to the distance. Standing in it is the one
         // moment the phone can answer that, and it only ever fills a blank: a
@@ -3178,8 +3387,7 @@ final class TripStore: ObservableObject {
         var after = before
         after.earnedStampCodes.insert(stamp.code)
         after.earnedStampCities.insert(stamp.city)
-        after.allStampsEarned = !orderedStamps.isEmpty
-            && orderedStamps.allSatisfy { $0.earned || $0.id == stamp.id }
+        after.allStampsEarned = orderedStamps.allSatisfy { !$0.isAhead || $0.id == stamp.id }
         return letters.filter { letter in
             guard letter.isSealed, !letter.isOpen, !letter.secretCondition else { return false }
             if let number = stamp.unlocksLetter, letter.number == number { return true }

@@ -44,6 +44,8 @@ book reader). Built and run on an iPhone 16 Pro simulator (iOS 18.3).
 | D1 The trail | `Features/Trail/TrailView.swift` — "+ mark a moment" at the top, the newest three moments, and the map as a door |
 | *(new)* The whole trail | `Features/Trail/TrailMapView.swift` — the map full-screen, pannable, with a card for whichever mark is tapped |
 | *(new)* Every moment | `Features/Trail/MomentsView.swift` — grouped by where each run was kept, newest first |
+| *(new)* One moment, read | `Features/Trail/MomentReadView.swift` — the photo, the line, the place and a small map; "edit" in the corner |
+| *(new)* Placing a stop | `Features/Trail/PlaceStopView.swift` — a map under a fixed cross, for a stop the city list doesn't know |
 | Marking a moment | `Features/Trail/MomentComposerView.swift` — from the Trail, or from outside the app (below) |
 | *(new)* "Mark a moment" from Siri, Spotlight, the Action button and Control Centre | `Shared/MarkMomentIntent.swift`, `Root/AppShortcuts.swift`, `DiThoiWidget/MarkMomentControl.swift` (iOS 18) |
 | A stop's stamp | `WaypointEditorView` in `Features/Today/ItineraryEditorView.swift` |
@@ -218,7 +220,7 @@ built app rather than the setting:
 
 What is built, what has never run and what is known to be wrong are in
 [CHANGELOG.md](CHANGELOG.md). From the repository root, the model checks run
-without a simulator — 1,866 assertions over the trip maths, the date shifting,
+without a simulator — 1,913 assertions over the trip maths, the date shifting,
 rates, settlement, letter gating and sealing, the book's arithmetic and type
 fitting, the shelf, the vault's key handling, and two stores converging through
 one loopback box:

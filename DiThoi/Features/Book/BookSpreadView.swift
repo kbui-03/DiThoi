@@ -679,6 +679,14 @@ struct BookSpreadView: View {
                 .foregroundStyle(Palette.n700)
                 .lineSpacing(s(6))
                 .fixedSize(horizontal: false, vertical: true)
+            if let skipped = store.skippedLine {
+                Text(skipped)
+                    .font(Typeface.body(s(14)).italic())
+                    .foregroundStyle(Palette.n700)
+                    .lineSpacing(s(6))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, s(10))
+            }
             Spacer(minLength: 0)
         }
         .padding(s(46))

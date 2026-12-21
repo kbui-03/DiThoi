@@ -99,7 +99,10 @@ struct LetterReaderView: View {
             let count = total < words.count ? words[total].lowercased() : "\(total)"
             return "\(count.prefix(1).uppercased() + count.dropFirst()) of \(count)\nall read, none reported"
         }
-        guard let next = store.sealedLetters.first else {
+        // Not one waiting on a stop they skipped, while there is another.
+        let moment = store.letterMoment
+        guard let next = store.sealedLetters.first(where: { !moment.waitsOnSkippedStop($0.condition) })
+                ?? store.sealedLetters.first else {
             return "\(store.hiddenLetterCount) more\nand they won't say when"
         }
         switch next.condition {

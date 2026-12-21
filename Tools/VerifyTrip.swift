@@ -8144,6 +8144,202 @@ struct Verify {
                   "\(store.printReadiness { _ in nil }.missingPhotos)")
         }
 
+        print("— a stop they didn't go to —")
+        do {
+            func made(_ key: String) -> (TripStore, [Stamp])? {
+                let phone = TripStore(storeKey: nil, ritual: SilentRitualScheduler(),
+                                      library: TripLibrary(key: key))
+                phone.cityList = { nil }
+                phone.participant = .one
+                phone.role = .one
+                phone.features.letters = true
+                phone.setDayCount(20)
+                phone.setStart(Calendar.trip.date(byAdding: .day, value: -5, to: phone.now)!)
+                guard let bangkok = phone.addLeg(country: "Thailand", currency: .thb, firstStop: "Bangkok", nights: 2),
+                      let pai = phone.addSegment(title: "Pai", nights: 2, toLeg: phone.legs[0].id),
+                      let hue = phone.addLeg(country: "Vietnam", currency: .vnd, firstStop: "Hue", nights: 8),
+                      let hoiAn = phone.addSegment(title: "Hoi An", nights: 4, toLeg: phone.legs[1].id),
+                      let a = phone.addWaypoint(code: "BKK", city: "Bangkok", arrivalNote: "", toSegment: bangkok.id),
+                      let b = phone.addWaypoint(code: "PAI", city: "Pai", arrivalNote: "", toSegment: pai.id),
+                      let c = phone.addWaypoint(code: "HUE", city: "Hue", arrivalNote: "", toSegment: hue.id),
+                      let d = phone.addWaypoint(code: "HOI", city: "Hoi An", arrivalNote: "", toSegment: hoiAn.id)
+                else { return nil }
+                return (phone, [a, b, c, d])
+            }
+            func sealed(_ number: Int, _ condition: LetterCondition, secret: Bool = false) -> Letter {
+                Letter(number: number, title: "No. \(number)", writtenOn: Date(), condition: condition,
+                       hint: "", paragraphs: ["…"], signature: "", sealedAt: Date(), secretCondition: secret)
+            }
+            guard let (phone, stops) = made("dithoi.library.checks-skip"),
+                  let (other, _) = made("dithoi.library.checks-skip-other") else {
+                check("the trip was made", false)
+                return
+            }
+            let (bkk, pai, hue, hoi) = (stops[0], stops[1], stops[2], stops[3])
+            phone.letters = [sealed(1, .stamp("PAI")), sealed(2, .place("Pai")), sealed(3, .stamp("HOI")),
+                             sealed(4, .finalStamp)]
+            phone.arrive(at: bkk)
+            check("a stop whose days have gone reads as past", phone.skipVerb(pai) == "We didn't go", phone.skipVerb(pai))
+            check("and one still to come doesn't", phone.skipVerb(hoi) == "We're not going", phone.skipVerb(hoi))
+            check("an earned stamp can't be skipped", !phone.canSkip(phone.stamps.first { $0.id == bkk.id }!))
+            check("the question names the letters it strands and where the trail goes",
+                  phone.skipMessage(pai).contains("01, 02") && phone.skipMessage(pai).contains("moves on to Hue"),
+                  phone.skipMessage(pai))
+            check("and promises no last letter while stops remain", phone.lettersOpening(onSkipping: pai).isEmpty)
+
+            check("skipping opens nothing", phone.skip(pai).isEmpty)
+            check("the trail moves on", phone.nextStamp?.id == hue.id, phone.nextStamp?.code ?? "nil")
+            check("the stamp is there, unearned", phone.skippedStamps.map(\.code) == ["PAI"] && phone.earnedStamps.count == 1)
+            check("a letter sealed to it can't be written any more, and says why",
+                  LetterCondition.stamp("PAI").deadReason(phone.letterMoment) == "they skipped it"
+                  && LetterCondition.place("Pai").deadReason(phone.letterMoment) == "they skipped it")
+            check("the next letter is not promised there",
+                  phone.nextLetterLine == "The next one opens in Hoi An.", phone.nextLetterLine ?? "nil")
+            check("the book can say so", phone.skippedLine == "You didn't go to Pai.", phone.skippedLine ?? "nil")
+            check("a skipped stamp isn't an orphan to be placed", phone.orphanedWaypoints.isEmpty)
+
+            check("it can go back", phone.canPutBack(pai) && phone.putBack(pai) && phone.nextStamp?.id == pai.id)
+            phone.skip(pai)
+            phone.arrive(at: hue)
+            check("a skipped stamp keeps its place among the earned ones",
+                  { phone.reflowWaypoints(); return phone.orderedStamps.map(\.code) }() == ["BKK", "PAI", "HUE", "HOI"],
+                  "\(phone.orderedStamps.map(\.code))")
+
+            // The last letter: skipped stops don't count, and skipping the last
+            // one left opens it, which the question says first.
+            check("arriving at the last stop left promises the last letter",
+                  phone.lettersOpening(onArrivalAt: hoi).map(\.number) == [3, 4],
+                  "\(phone.lettersOpening(onArrivalAt: hoi).map(\.number))")
+            check("so does skipping it", phone.lettersOpening(onSkipping: hoi).map(\.number) == [4])
+            check("and the question says so", phone.skipMessage(hoi).contains("opens now"), phone.skipMessage(hoi))
+            check("removing it is still refused", phone.removalRefusal(ofWaypoint: hoi) != nil)
+            check("skipping it opens the last letter", phone.skip(hoi).map(\.number) == [4])
+            check("and the trail is finished", phone.trailIsComplete && phone.nextStamp == nil)
+            check("so neither can go back under a letter that's been read", !phone.canPutBack(hoi) && !phone.putBack(pai))
+            let late = phone.arrive(at: pai)
+            check("but going after all still counts, and opens what was sealed there",
+                  late.map(\.number) == [1, 2] && phone.skippedStamps.map(\.code) == ["HOI"],
+                  "\(late.map(\.number))")
+
+            // Nothing earned is not a finished trail.
+            other.letters = [sealed(1, .finalStamp)]
+            for stamp in other.orderedStamps { other.skip(stamp) }
+            check("a trail skipped whole has no last stamp",
+                  !other.trailIsComplete && other.letters.allSatisfy { !$0.isOpen })
+            check("and the book counts them", other.skippedLine == "Four stops you didn't go to.", other.skippedLine ?? "nil")
+            other.putBack(other.orderedStamps[0])
+            other.participant = .writer
+            check("nobody at home can skip a stop", !other.canSkip(other.orderedStamps.first(where: \.isAhead)!)
+                  && other.skip(other.orderedStamps.first(where: \.isAhead)!).isEmpty)
+
+            // A place letter also opens on the itinerary's say-so. Not in a
+            // stop they skipped, on the days the plan still puts them there.
+            if let (planned, places) = made("dithoi.library.checks-skip-planned") {
+                planned.arrive(at: places[0])
+                planned.skip(places[1])
+                planned.letters = [sealed(1, .place("Hue"))]
+                check("the plan has them in Hue today", planned.currentCity == "Hue", planned.currentCity)
+                planned.skip(places[2])
+                check("a letter to a skipped city stays shut there", planned.openDueLetters().isEmpty)
+                planned.letters = [sealed(1, .day(planned.dayNumber))]
+                check("a day letter opened on those days doesn't say it was there",
+                      planned.openDueLetters().count == 1 && planned.letters[0].openedPlace == nil,
+                      planned.letters[0].openedPlace ?? "nil")
+                planned.letters = [sealed(1, .finalStamp)]
+                planned.skip(places[3])
+                check("nor does the last letter say it opened back at the last stamp",
+                      planned.letters[0].isOpen && planned.letters[0].openedPlace == nil,
+                      planned.letters[0].openedPlace ?? "nil")
+                Storage.forget("dithoi.library.checks-skip-planned")
+            }
+
+            // Two phones, one round: an arrival outranks a later skip, or any
+            // later copy that never heard of it, whichever phone merges.
+            let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+            var arrived = Stamp(code: "HUE", city: "Hue", index: 3, earnedOn: t0, arrivalNote: "", updatedAt: t0)
+            arrived.latitude = 16.46
+            var skipped = arrived
+            skipped.earnedOn = nil
+            skipped.skippedOn = t0.addingTimeInterval(300)
+            skipped.updatedAt = t0.addingTimeInterval(300)
+            var renumbered = skipped
+            renumbered.skippedOn = nil
+            renumbered.index = 4
+            for (name, later) in [("skip", skipped), ("renumbering", renumbered)] {
+                let one = [arrived].mergedKeepingArrivals(with: [later]), two = [later].mergedKeepingArrivals(with: [arrived])
+                check("a later \(name) doesn't take an arrival back, on either phone",
+                      one == two && one.first?.earnedOn == t0 && one.first?.skipped == false && one.first?.latitude == 16.46)
+            }
+            var gone = skipped
+            gone.deletedAt = gone.updatedAt
+            check("a removal still wins", [arrived].mergedKeepingArrivals(with: [gone]).first?.isDeleted == true)
+
+            check("moving the dates moves the skip with them",
+                  TripShift.stamps([skipped], by: 2).first?.skippedOn == TripShift.move(skipped.skippedOn!, by: 2))
+            var old = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(skipped))) as? [String: Any] ?? [:]
+            old["skippedOn"] = nil
+            let read = (try? JSONSerialization.data(withJSONObject: old)).flatMap { try? JSONDecoder().decode(Stamp.self, from: $0) }
+            check("a stamp saved before skipping existed still opens", read?.isAhead == true)
+            Storage.forget("dithoi.library.checks-skip")
+            Storage.forget("dithoi.library.checks-skip-other")
+        }
+
+        print("— a stop placed by hand —")
+        do {
+            let fixture = CityPositions(tsv: """
+            #\tTH\tThailand
+            #\tMM\tMyanmar
+            TH\t13.754\t100.501\t5104476\tBangkok
+            TH\t18.790\t98.985\t127240\tChiang Mai\tChiangmai
+            TH\t19.919\t99.215\t24000\tFang
+            MM\t20.450\t99.880\t51553\tTachilek
+            """)
+            let phone = TripStore(storeKey: nil, ritual: SilentRitualScheduler(),
+                                  library: TripLibrary(key: "dithoi.library.checks-placed"))
+            phone.cityList = { fixture }
+            phone.setDayCount(20)
+            guard let first = phone.addLeg(country: "Thailand", currency: .thb, firstStop: "Chiang Mai", nights: 3),
+                  let village = phone.addSegment(title: "Tha Ton", nights: 2, toLeg: phone.legs[0].id) else {
+                check("the trip was made", false)
+                return
+            }
+            _ = first
+            let spot = CityPositions.Position(latitude: 20.06, longitude: 99.36)
+            check("the nearest town says where it is",
+                  phone.nearestTownLine(to: spot, inCountry: "Thailand") == "22 km north-east of Fang.",
+                  phone.nearestTownLine(to: spot, inCountry: "Thailand") ?? "nil")
+            check("standing on a town says so",
+                  phone.nearestTownLine(to: .init(latitude: 19.92, longitude: 99.216), inCountry: "Thailand") == "In Fang, or as good as.")
+            check("an unknown country names no town", phone.nearestTownLine(to: spot, inCountry: "Atlantis") == nil)
+            check("the map opens on the stop beside it",
+                  phone.placingStart(inCountry: "Thailand", segmentID: village.id)?.position.latitude == 18.79
+                  && phone.placingStart(inCountry: "Thailand", segmentID: nil)?.isNearby == true)
+            check("or the biggest city of a country with nothing in it yet",
+                  phone.placingStart(inCountry: "Myanmar", segmentID: nil).map { $0.position.latitude == 20.45 && !$0.isNearby } == true)
+            check("or nowhere, never a guess", phone.placingStart(inCountry: "Atlantis", segmentID: nil) == nil)
+
+            guard let tha = phone.addWaypoint(code: "THA", city: "Tha Ton", arrivalNote: "", toSegment: village.id) else {
+                check("the stamp was made", false)
+                return
+            }
+            check("a village the list doesn't know starts with none", !tha.hasLocation)
+            let before = phone.stamps.first { $0.id == tha.id }?.updatedAt ?? .distantPast
+            check("and takes the one somebody gives it",
+                  phone.updateWaypoint(tha.id, placedAt: spot) && phone.stamps.first { $0.id == tha.id }?.latitude == 20.06)
+            check("as an edit, so the other phone gets it",
+                  phone.stamps.first { $0.id == tha.id }.map { $0.updatedAt >= before && $0.updatedAt > .distantPast } == true)
+            check("so the distance to it answers before anybody arrives",
+                  phone.kilometresToNextStop(fromLatitude: 19.919, longitude: 99.215) == 22,
+                  "\(phone.kilometresToNextStop(fromLatitude: 19.919, longitude: 99.215) ?? -1)")
+            phone.backfillWaypointPositions()
+            check("the backfill leaves it alone", phone.stamps.first { $0.id == tha.id }?.latitude == 20.06)
+            check("moving the stamp to another city drops it",
+                  phone.updateWaypoint(tha.id, city: "Chiang Mai") && phone.stamps.first { $0.id == tha.id }?.latitude == 18.79)
+            check("a new stamp can be placed as it is made",
+                  phone.addWaypoint(code: "CMP", city: "The camp", arrivalNote: "", toSegment: village.id, placedAt: spot)?.longitude == 99.36)
+            Storage.forget("dithoi.library.checks-placed")
+        }
+
         print("— arriving opens the letters written from home —")
         do {
             // Only the packed trip sets `unlocksLetter`. Everything sealed at
