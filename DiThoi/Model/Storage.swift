@@ -47,9 +47,13 @@ enum Storage {
     /// reset that goes stale the next time one moves — the same failure the
     /// `appKeys` list itself exists to prevent, one level down. Clearing an
     /// address nothing is at costs nothing.
+    ///
+    /// Anything set aside under the key goes too. It is a whole shelf of
+    /// journals, and a reset that left it behind wouldn't be one.
     static func forget(_ key: String) {
         defaults.removeObject(forKey: key)
         removeProtected(named: key)
+        for name in setAside(under: key) { removeProtected(named: name) }
     }
 
     /// The one suite the widget extension can see. Exactly one key lives in it
@@ -131,6 +135,30 @@ enum Storage {
     static func removeProtected(named name: String) {
         try? FileManager.default.removeItem(
             at: storeDirectory.appendingPathComponent(name))
+    }
+
+    // MARK: - Files that wouldn't open
+
+    /// Moves a file this build can't read out of the way of a new one.
+    ///
+    /// Moved and never deleted or written over: what is in it is somebody's
+    /// finished trips, and a later build may be able to read them. It stays in
+    /// `Store/`, so it keeps its protection class.
+    static func setAside(named name: String) throws {
+        let url = storeDirectory.appendingPathComponent(name)
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        try FileManager.default.moveItem(
+            at: url,
+            to: storeDirectory.appendingPathComponent(name + asideMark + UUID().uuidString))
+    }
+
+    static func hasSetAside(named name: String) -> Bool { !setAside(under: name).isEmpty }
+
+    private static let asideMark = ".unreadable-"
+
+    private static func setAside(under name: String) -> [String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: storeDirectory.path)) ?? []
+        return names.filter { $0.hasPrefix(name + asideMark) }
     }
 
     // MARK: - The loopback boxes

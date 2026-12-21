@@ -3889,10 +3889,302 @@ struct Verify {
                                     library: TripLibrary(key: "dithoi.library.checks-fault"))
             check("a store that met one says so", faulted.storageFault)
             faulted.tripName = "Scribbled over the top"
+            // Awaited. The save is debounced, so read straight back the bytes
+            // were always still there and this could not fail.
+            let wrote = await faulted.flushAndWait()
             check("and refuses to write, so the bytes survive",
-                  ((try? Storage.readProtected(named: key)) ?? nil) == Data("not a trip".utf8),
+                  !wrote && ((try? Storage.readProtected(named: key)) ?? nil) == Data("not a trip".utf8),
                   "the unreadable trip was overwritten")
             Storage.forget(key)
+        }
+
+        print("— what a trip that won't open leaves alone —")
+        do {
+            // Refusing to write was only half of it. The prune runs on every
+            // foreground, and a trip that wouldn't open names no photographs
+            // and no documents, so every file it owned looked like an orphan:
+            // the JSON survived and everything it pointed at was deleted.
+            let key = "dithoi.trip.checks-fault-files"
+            let shelfKey = "dithoi.library.checks-fault-files"
+            Storage.forget(key)
+            Storage.forget(shelfKey)
+
+            /// Raw files, not through the vault's seal: these are about names
+            /// on disk, and the seal wants this Mac's Keychain.
+            func putPhoto(_ id: String) {
+                try? Data("jpeg".utf8).write(
+                    to: Storage.directory("Photos").appendingPathComponent("\(id).jpg"))
+            }
+            let passport = UUID()
+            func putScan() {
+                try? Data("sealed".utf8).write(
+                    to: Storage.directory("Documents").appendingPathComponent("\(passport.uuidString)-000.scan"))
+            }
+            func open(_ key: String?, library: TripLibrary) -> TripStore {
+                TripStore(storeKey: key,
+                          sync: SyncCoordinator(transport: LoopbackSyncTransport(named: "checks-fault-files")),
+                          ritual: SilentRitualScheduler(), library: library)
+            }
+            let junk = Data("not a trip".utf8)
+
+            putPhoto("fault-page")
+            putScan()
+            try? Storage.writeProtected(junk, named: key)
+            let faulted = open(key, library: TripLibrary(key: shelfKey))
+            check("the trip is there and won't open", faulted.storageFault)
+            check("the wake-up prune takes none of its photographs",
+                  faulted.pruneOrphanedPhotos() == 0 && PhotoStore.shared.exists("fault-page"))
+            check("nor its scans",
+                  faulted.pruneOrphanedScans() == 0 && ScanVault.shared.pageCount(for: passport) == 1)
+            faulted.beginNextTrip(discarding: true)
+            faulted.resetTrip()
+            check("nor does throwing away the blank one drawn in its place",
+                  PhotoStore.shared.exists("fault-page") && ScanVault.shared.pageCount(for: passport) == 1)
+            check("and somebody is told, with what is safe said first",
+                  faulted.storageNotice?.message.hasPrefix("It's still on this phone") == true)
+
+            // The same files on a trip that opened, so the guard is known to be
+            // the fault and not a prune that never runs.
+            Storage.forget(key)
+            let healthy = open(key, library: TripLibrary(key: shelfKey))
+            check("a phone with nothing saved has no fault to report",
+                  !healthy.storageFault && healthy.storageNotice == nil)
+            healthy.pruneOrphanedPhotos()
+            healthy.pruneOrphanedScans()
+            check("and there the same files are orphans, and go",
+                  !PhotoStore.shared.exists("fault-page") && ScanVault.shared.pageCount(for: passport) == 0)
+            Storage.forget(key)
+        }
+
+        print("— a shelf that won't open isn't an empty one —")
+        do {
+            let key = "dithoi.library.checks-shelf-fault"
+            Storage.forget(key)
+            Storage.forget(key + ".plan")
+            let junk = Data("not a shelf".utf8)
+
+            func putPhoto(_ id: String) {
+                try? Data("jpeg".utf8).write(
+                    to: Storage.directory("Photos").appendingPathComponent("\(id).jpg"))
+            }
+            func phone(_ library: TripLibrary) -> TripStore {
+                var trip = CheckTrip.snapshot()
+                trip.tripID = UUID()
+                trip.documents = []
+                let store = TripStore(storeKey: "dithoi.trip.checks-shelf-fault", snapshot: trip,
+                                      sync: SyncCoordinator(transport: LoopbackSyncTransport(named: "checks-shelf-fault")),
+                                      ritual: SilentRitualScheduler(), library: library)
+                store.hasOpened = true
+                return store
+            }
+            /// What is in `Store/` under this shelf's name, beside the shelf.
+            func aside() -> [Data] {
+                let folder = Storage.directory("Store")
+                let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+                return names.filter { $0.hasPrefix(key + ".unreadable-") }
+                    .compactMap { try? Data(contentsOf: folder.appendingPathComponent($0)) }
+            }
+
+            check("no shelf yet is not a fault", !TripLibrary(key: key).storageFault)
+
+            try? Storage.writeProtected(junk, named: key)
+            putPhoto("shelf-page")
+            let library = TripLibrary(key: key)
+            let live = phone(library)
+            check("a shelf that won't open says so",
+                  library.storageFault && live.storageNotice?.title.contains("finished trips") == true)
+            check("and the prune leaves its books' photographs",
+                  live.pruneOrphanedPhotos() == 0 && PhotoStore.shared.exists("shelf-page"))
+
+            let closing = live.tripID
+            live.closeTrip()
+            let relaunched = TripLibrary(key: key)
+            check("closing a trip still shelves it", relaunched.shelf.map(\.id) == [closing],
+                  "\(relaunched.shelf.count) on the shelf")
+            check("and the shelf that wouldn't open is kept, not written over", aside() == [junk],
+                  "\(aside().count) set aside")
+            check("its photographs outlive the relaunch too",
+                  phone(relaunched).pruneOrphanedPhotos() == 0 && PhotoStore.shared.exists("shelf-page"))
+            check("with nothing left to warn about", phone(relaunched).storageNotice == nil)
+
+            // A second bad day doesn't cost the first one's file.
+            let worse = Data("nor is this".utf8)
+            try? Storage.writeProtected(worse, named: key)
+            phone(TripLibrary(key: key)).closeTrip()
+            check("a second one is kept beside the first", Set(aside()) == [junk, worse])
+
+            Storage.forget(key)
+            check("a reset takes what was set aside with it", aside().isEmpty)
+            phone(TripLibrary(key: key)).pruneOrphanedPhotos()
+            check("and only then are those photographs orphans", !PhotoStore.shared.exists("shelf-page"))
+
+            // Locked at launch, open by the time a trip is closed.
+            let shelved = phone(TripLibrary(key: key))
+            shelved.closeTrip()
+            let real = ((try? Storage.readProtected(named: key)) ?? nil) ?? Data()
+            try? Storage.writeProtected(junk, named: key)
+            let locked = TripLibrary(key: key)
+            check("a shelf locked at launch reads as a fault", locked.storageFault)
+            try? Storage.writeProtected(real, named: key)
+            let second = phone(locked)
+            second.closeTrip()
+            check("and is read again before a trip joins it",
+                  Set(TripLibrary(key: key).shelf.map(\.id)) == [shelved.tripID, second.tripID]
+                      && aside().isEmpty && !locked.storageFault)
+
+            // One book rather than the whole shelf.
+            Storage.forget(key)
+            putPhoto("shelf-page")
+            let oneBad = TripLibrary(key: key)
+            oneBad.archive(live.summary, snapshot: junk)
+            check("one book that won't open keeps the photographs as well",
+                  phone(oneBad).pruneOrphanedPhotos() == 0 && PhotoStore.shared.exists("shelf-page"))
+
+            // The plan has a file of its own and had the same answer.
+            Storage.forget(key)
+            Storage.forget(key + ".plan")
+            try? Storage.writeProtected(junk, named: key + ".plan")
+            let planner = TripLibrary(key: key)
+            check("a plan that won't open can still be started again",
+                  phone(planner).makePlan() != nil && TripLibrary(key: key).plan != nil)
+            check("and the old one is kept", Storage.hasSetAside(named: key + ".plan"))
+
+            planner.erase()
+            check("erasing the shelf leaves nothing under its name",
+                  !Storage.hasSetAside(named: key) && !Storage.hasSetAside(named: key + ".plan")
+                      && ((try? Storage.readProtected(named: key + ".plan")) ?? nil) == nil)
+            Storage.forget("dithoi.trip.checks-shelf-fault")
+            PhotoStore.shared.eraseAll()
+        }
+
+        print("— a flight doesn't move the trip —")
+        do {
+            // The start used to be saved as an instant: midnight where it was
+            // picked. One April in Amsterdam is still the thirty-first of March
+            // in New York, so flying west put every day one ahead.
+            let settled = ProcessInfo.processInfo.environment["TZ"]
+            /// The phone lands. `TZ` and a reset is what macOS reads for "the
+            /// system zone changed", which is what iOS does on arrival.
+            func land(in zone: String?) {
+                if let zone { setenv("TZ", zone, 1) } else { unsetenv("TZ") }
+                NSTimeZone.resetSystemTimeZone()
+            }
+            func here(_ month: Int, _ day: Int, _ hour: Int = 12, year: Int = 2027) -> Date {
+                Calendar.trip.date(from: DateComponents(year: year, month: month, day: day, hour: hour))!
+            }
+            let around = ["Pacific/Honolulu", "America/Los_Angeles", "America/New_York", "Europe/London",
+                          "Europe/Amsterdam", "Asia/Kathmandu", "Asia/Bangkok", "Asia/Seoul",
+                          "Pacific/Auckland"]
+
+            land(in: "Europe/Amsterdam")
+            check("the app's calendar is where the phone is",
+                  Calendar.trip.timeZone.identifier == "Europe/Amsterdam", Calendar.trip.timeZone.identifier)
+            var trip = CheckTrip.snapshot()
+            trip.start = here(4, 1)
+            var clock = here(4, 5)
+            let library = TripLibrary(key: "dithoi.library.checks-zones")
+            let phone = TripStore(storeKey: nil, snapshot: trip, clock: { clock },
+                                  ritual: SilentRitualScheduler(), library: library)
+            check("day 5 at home", phone.dayNumber == 5 && phone.start.text("d MMM") == "1 Apr")
+            let saved = (try? JSONEncoder().encode(phone.snapshot)) ?? Data()
+            let summary = (try? JSONEncoder().encode(phone.summary)) ?? Data()
+
+            var wrong: [String] = []
+            // Kiritimati is +14 and Pago Pago −11: the same hour, a day apart.
+            for zone in around + ["Pacific/Kiritimati", "Pacific/Pago_Pago"] {
+                land(in: zone)
+                clock = here(4, 5)
+                // Still running, and opened afresh.
+                let reopened = TripSnapshot.decode(saved).map {
+                    TripStore(storeKey: nil, snapshot: $0, clock: { clock },
+                              ritual: SilentRitualScheduler(), library: library)
+                }
+                for (how, store) in [("running", phone), ("reopened", reopened ?? phone)] {
+                    let said = "day \(store.dayNumber), from \(store.start.text("d MMM"))"
+                    if said != "day 5, from 1 Apr" { wrong.append("\(how) in \(zone): \(said)") }
+                }
+                // Asked at both ends of the day, so the day turns at midnight
+                // here and not at midnight in the last city.
+                if phone.dayNumber(for: here(4, 5, 0)) != 5 || phone.dayNumber(for: here(4, 5, 23)) != 5 {
+                    wrong.append("the day turns at the wrong midnight in \(zone)")
+                }
+                let spine = try? JSONDecoder().decode(TripSummary.self, from: summary)
+                if spine?.start.text("d MMM") != "1 Apr" { wrong.append("the shelf in \(zone)") }
+            }
+            check("still day 5, and still from 1 April, in every zone", wrong.isEmpty,
+                  wrong.prefix(4).joined(separator: "; "))
+
+            // The app saves wherever it is, so the file makes the trip too:
+            // written again at every stop, and read at the next.
+            var carried = saved
+            wrong = []
+            for zone in ["Pacific/Kiritimati", "Pacific/Pago_Pago", "Pacific/Chatham"] + around {
+                land(in: zone)
+                guard let opened = TripSnapshot.decode(carried) else { wrong.append(zone); break }
+                if opened.start.text("d MMM") != "1 Apr" { wrong.append("\(zone): \(opened.start.text("d MMM"))") }
+                carried = (try? JSONEncoder().encode(opened)) ?? Data()
+            }
+            check("and a file saved again at every stop doesn't drift", wrong.isEmpty,
+                  wrong.joined(separator: "; "))
+
+            // A file from the build before: midnight as an instant, with no
+            // word about whose. Both seasons, because the offsets move.
+            wrong = []
+            for (month, day, expected) in [(4, 1, "1 Apr"), (1, 10, "10 Jan"), (7, 31, "31 Jul")] {
+                for written in around {
+                    land(in: written)
+                    let instant = here(month, day, 0).timeIntervalSinceReferenceDate
+                    var json = (try? JSONSerialization.jsonObject(with: saved)) as? [String: Any] ?? [:]
+                    json["start"] = instant
+                    let old = (try? JSONSerialization.data(withJSONObject: json)) ?? Data()
+                    for read in around {
+                        land(in: read)
+                        let got = TripSnapshot.decode(old)?.start.text("d MMM") ?? "nothing"
+                        if got != expected { wrong.append("\(written) read in \(read): \(got)") }
+                    }
+                }
+            }
+            check("a trip saved by the build before opens on its own day, anywhere", wrong.isEmpty,
+                  wrong.prefix(4).joined(separator: "; "))
+
+            // Two phones, two zones, one start. Read as instants the two
+            // midnights were a day apart, and the merge moved the whole ledger
+            // to close a gap that wasn't there.
+            land(in: "Asia/Bangkok")
+            var away = phone.payload
+            away.settings.updatedAt = Date(timeIntervalSinceReferenceDate: 900_000_000)
+            let sent = (try? JSONEncoder().encode(away)) ?? Data()
+            land(in: "Europe/Amsterdam")
+            if let remote = try? JSONDecoder().decode(SyncPayload.self, from: sent) {
+                let merged = SyncMerge.merge(local: phone.payload, remote: remote, as: .one).payload
+                check("the two agree on the start", merged.settings.start.text("d MMM") == "1 Apr")
+                check("and the merge moves nobody's spending",
+                      !merged.expenses.isEmpty
+                          && Dictionary(uniqueKeysWithValues: merged.expenses.map { ($0.id, $0.date) })
+                              == Dictionary(uniqueKeysWithValues: phone.expenses.map { ($0.id, $0.date) }))
+            } else {
+                check("the other phone's payload decodes", false)
+            }
+
+            // A page is filed at its day's midnight, so it carried the same
+            // fault to the shelf: a year ago today, a day out.
+            var lastYear = trip
+            lastYear.tripID = UUID()
+            lastYear.start = here(3, 10, year: 2026)
+            lastYear.moments = []
+            lastYear.journal = [JournalEntry(dayNumber: 5, date: here(3, 14, 0, year: 2026), city: "Huế",
+                                             line: "Rain all day", tags: [], hasPhoto: false,
+                                             author: lastYear.role)]
+            let book = ShelvedTrip(summary: phone.summary,
+                                   snapshot: (try? JSONEncoder().encode(lastYear)) ?? Data())
+            land(in: "America/New_York")
+            check("a page is remembered on its own day",
+                  TripLibrary.memories(in: [book], on: here(3, 14)).map(\.words) == ["Rain all day"]
+                      && TripLibrary.memories(in: [book], on: here(3, 13)).isEmpty)
+
+            land(in: settled)
+            check("and the checks are put back where they were",
+                  Calendar.trip.timeZone.identifier == TimeZone.current.identifier)
         }
 
         print("— a trip nobody packed —")
@@ -6778,6 +7070,8 @@ struct Verify {
                          observer: Bool = false) -> ShelvedTrip {
                 var snap = store.snapshot
                 snap.tripID = UUID()
+                // Day 5 is the fourteenth, which is what the pages say.
+                snap.start = Calendar.trip.date(from: DateComponents(year: 2025, month: 3, day: 10))!
                 snap.moments = moments
                 snap.journal = pages
                 snap.role = role

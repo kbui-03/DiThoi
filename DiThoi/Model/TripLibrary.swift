@@ -11,7 +11,7 @@ import Combine
 struct TripSummary: Codable, Hashable, Identifiable {
     var id: UUID
     var name: String
-    var start: Date
+    @TripDay var start: Date
     var dayCount: Int
     var countries: [String]
     var pageCount: Int
@@ -162,6 +162,23 @@ final class TripLibrary: ObservableObject {
 
     private let key: String
 
+    /// There is a shelf on this phone that this build could not read.
+    ///
+    /// `TripStore.storageFault`, for the shelf. An unreadable one used to load
+    /// as an empty one, and both things that follow are permanent: the photo
+    /// prune took every finished book's pictures, and the next trip closed was
+    /// written over the file. Published so the app can say so.
+    @Published private(set) var storageFault = false
+
+    /// The same for the plan's file.
+    private var planIsUnreadable = false
+
+    /// A trip on this phone may name photographs that `shelf` doesn't show.
+    ///
+    /// Outlives `storageFault`: a shelf that was set aside is still finished
+    /// books on this phone, and their pictures are still theirs.
+    var hidesTrips: Bool { storageFault || Storage.hasSetAside(named: key) }
+
     /// Named once, here, and read by `DebugScreen.reset()` — the shelf has to
     /// go on a reset or a "first launch" opens with the last run's trips on it.
     nonisolated static let defaultKey = "dithoi.library.v1"
@@ -187,6 +204,10 @@ final class TripLibrary: ObservableObject {
         sketched.closedOn = nil
         plan = ShelvedTrip(summary: sketched, snapshot: snapshot)
         guard let data = try? JSONEncoder().encode(plan) else { return }
+        if planIsUnreadable {
+            guard (try? Storage.setAside(named: planKey)) != nil else { return }
+            planIsUnreadable = false
+        }
         try? Storage.writeProtected(data, named: planKey)
     }
 
@@ -248,19 +269,25 @@ final class TripLibrary: ObservableObject {
                                     place: moment.place, when: moment.capturedAt))
             }
             for page in snapshot.journal where page.author == snapshot.role {
-                guard let years = yearsBack(page.date),
+                // The page's day of the trip, not `page.date`: that is
+                // midnight where it was written, which further west is the
+                // evening before.
+                let written = calendar.date(byAdding: .day, value: page.dayNumber - 1,
+                                            to: snapshot.start) ?? page.date
+                guard let years = yearsBack(written),
                       !page.line.trimmingCharacters(in: .whitespaces).isEmpty || page.photoID != nil
                 else { continue }
                 let city = page.city.trimmingCharacters(in: .whitespaces)
                 found.append(Memory(id: page.id, tripID: trip.id, tripName: name, kind: .page,
                                     yearsAgo: years, words: page.line, photoID: page.photoID,
-                                    place: city.isEmpty || city == "—" ? nil : city, when: page.date))
+                                    place: city.isEmpty || city == "—" ? nil : city, when: written))
             }
         }
         return found.sorted { ($0.yearsAgo, $0.when) < ($1.yearsAgo, $1.when) }
     }
 
     func archive(_ summary: TripSummary, snapshot: Data) {
+        readAgainIfUnreadable()
         var frozen = summary
         frozen.status = .archived
         if frozen.closedOn == nil { frozen.closedOn = Date() }
@@ -274,6 +301,7 @@ final class TripLibrary: ObservableObject {
     /// see K7. Removing a trip from the shelf entirely is a different act and
     /// the app does not offer it.
     func forget(_ id: UUID) {
+        readAgainIfUnreadable()
         shelf.removeAll { $0.id == id }
         memoryCache = nil
         save()
@@ -281,10 +309,12 @@ final class TripLibrary: ObservableObject {
 
     func erase() {
         shelf = []
+        storageFault = false
+        planIsUnreadable = false
         memoryCache = nil
-        Storage.removeProtected(named: key)
-        Storage.defaults.removeObject(forKey: key)
-        clearPlan()
+        Storage.forget(key)
+        plan = nil
+        Storage.forget(planKey)
     }
 
     // MARK: Persistence
@@ -295,21 +325,55 @@ final class TripLibrary: ObservableObject {
     /// problem, not the smaller — a phone two trips in holds more private text
     /// here than in the live trip. It sat in the preferences plist alongside it.
     private func load() {
-        TripSnapshot.migrateFromDefaultsIfNeeded(key: key)
-        guard let data = (try? Storage.readProtected(named: key)) ?? nil,
-              let decoded = try? JSONDecoder().decode([ShelvedTrip].self, from: data)
-        else { loadPlan(); return }
-        shelf = decoded
+        loadShelf()
         loadPlan()
     }
 
+    /// "Nothing on the shelf" and "a shelf that wouldn't open" are different
+    /// answers. Both used to be `[]`.
+    private func loadShelf() {
+        TripSnapshot.migrateFromDefaultsIfNeeded(key: key)
+        do {
+            if let data = try Storage.readProtected(named: key) {
+                shelf = try JSONDecoder().decode([ShelvedTrip].self, from: data)
+            }
+            storageFault = false
+        } catch {
+            storageFault = true
+        }
+    }
+
     private func loadPlan() {
-        guard let data = (try? Storage.readProtected(named: planKey)) ?? nil else { return }
-        plan = try? JSONDecoder().decode(ShelvedTrip.self, from: data)
+        do {
+            if let data = try Storage.readProtected(named: planKey) {
+                plan = try JSONDecoder().decode(ShelvedTrip.self, from: data)
+            }
+            planIsUnreadable = false
+        } catch {
+            planIsUnreadable = true
+        }
+    }
+
+    /// One more try before the shelf changes. A protected file that was locked
+    /// at launch opens now, and then there was never a fault worth acting on.
+    private func readAgainIfUnreadable() {
+        guard storageFault else { return }
+        let unsaved = shelf
+        loadShelf()
+        let known = Set(shelf.map(\.id))
+        shelf.append(contentsOf: unsaved.filter { !known.contains($0.id) })
     }
 
     private func save() {
         guard let data = try? JSONEncoder().encode(shelf) else { return }
+        // Still unreadable. Refusing, as the live trip does, would lose the
+        // trip being closed: `beginNextTrip` clears it a moment later. So the
+        // file that won't open is moved, never written over, and the shelf
+        // starts again beside it.
+        if storageFault {
+            guard (try? Storage.setAside(named: key)) != nil else { return }
+            storageFault = false
+        }
         // Unlike the live trip there is no retry here, and there doesn't need to
         // be: the shelf only changes when a trip is closed or forgotten, which
         // are deliberate acts on an unlocked phone rather than a coalesced

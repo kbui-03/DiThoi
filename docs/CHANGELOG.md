@@ -62,6 +62,19 @@ and move its line into Added / Changed / Fixed under a v1.1 release heading.
 
 ### Fixed
 
+- **A trip that wouldn't open lost its photos and scans.** The app refused to
+  write over the file, and then the tidy-up on the next foreground deleted
+  everything the file pointed at. The tidy-up waits until every trip on the
+  phone has opened, and the app says "Your trip wouldn't open" instead of
+  looking like a first launch.
+- **A shelf that wouldn't open was treated as an empty one.** Its books' photos
+  were deleted, and the next trip put away was written over it. The file is read
+  again, then kept to one side, and the new trip is shelved beside it.
+- **Flying west moved the trip by a day.** The start was midnight in the city it
+  was picked in, so in New York a trip from Amsterdam was on day 6 when it was on
+  day 5, and the book's pages were dated the day before. The start is a day on
+  the calendar now (`TripDay`). Trips already saved open on the right day. An app
+  left running through a flight picks up the new zone as well.
 - **The forecast compared with the wrong thing.** It said "above the trip
   average" about what the budget allows. It says "€278/day, more than the
   budget's €131 a day", "less than", or "right on" when the two print the same.
