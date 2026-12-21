@@ -499,6 +499,15 @@ enum SpendCategory: String, Codable, CaseIterable, Identifiable {
         }
     }
 
+    /// Whether one line of this can stand for several nights. A bed is paid
+    /// for by the night; "×7" on a coffee meant nothing (§3.4).
+    var repeatsNightly: Bool { self == .stay }
+
+    /// How many nights to write for a line of this kind, whatever the stepper
+    /// was left on: turning a stay into a dinner hides the stepper, and a
+    /// number nobody can see must not write four dinners.
+    func nights(chosen: Int) -> Int { repeatsNightly ? max(chosen, 1) : 1 }
+
     /// Best guess for a note, before anybody corrects it.
     static func inferred(from note: String) -> SpendCategory {
         let words = Set(
@@ -585,6 +594,18 @@ struct Expense: Identifiable, Codable, Hashable {
         // A payment between them settles debt one-for-one; a shared bill only
         // moves the non-payer's share of it.
         return kind == .transfer ? direction : direction * shareOwedByOther
+    }
+
+    /// Who owes what once this line is saved, in its own currency — for every
+    /// night it is written for, since a stay is one line a night. Nil when it
+    /// leaves nothing owed.
+    ///
+    /// The Save button worked this out from one line, so five nights at €900
+    /// said "owes €450.00" and wrote €2,250 of debt.
+    func owed(nights: Int = 1) -> (by: Traveller, amount: Double)? {
+        let owed = balanceFactor * amount * Double(max(nights, 1))
+        guard abs(owed) > 0.005 else { return nil }
+        return (owed > 0 ? .two : .one, abs(owed))
     }
 
     // Written by hand so that ledgers saved before `kind` and `customShare`

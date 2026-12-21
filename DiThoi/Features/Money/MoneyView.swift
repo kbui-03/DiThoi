@@ -8,8 +8,10 @@ struct MoneyView: View {
     var embedsNavigation: Bool = true
     @Environment(\.isReadOnly) private var isReadOnly
     @Environment(\.isActiveTab) private var isActiveTab
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var addingExpense = false
     @State private var settling = false
+    @State private var planning = false
     @State private var editingExpense: Expense?
     /// Held for a few seconds after a delete so it can be taken back. A
     /// tombstone is reversible, so the undo is a real restore rather than a
@@ -64,6 +66,8 @@ struct MoneyView: View {
                 Mono("By country", size: 10)
                     .padding(.bottom, 9)
 
+                if store.countries.isEmpty { noCountries }
+
                 // By country, not by leg. A trip that re-enters a country has
                 // two legs there and one answer about what it cost.
                 ForEach(Array(store.countries.enumerated()), id: \.element.name) { index, country in
@@ -113,6 +117,12 @@ struct MoneyView: View {
                 SectionRule()
 
                 Mono("Recent", size: 10).padding(.bottom, 4)
+
+                // The heading stood over nothing until the first line.
+                if store.ledger.isEmpty {
+                    Aside(text: canWrite ? "Your newest lines will be here." : "Nothing was logged.", size: 12)
+                        .padding(.top, 5)
+                }
 
                 ForEach(recentExpenses) { expense in
                     LedgerLine(expense: expense,
@@ -193,6 +203,7 @@ struct MoneyView: View {
             AddExpenseView(editing: line, onDelete: { remove($0) })
         }
         .sheet(isPresented: $settling) { SettleUpView() }
+        .sheet(isPresented: $planning) { ItineraryEditorView() }
     }
 
     // MARK: - Deleting, and taking it back
@@ -252,23 +263,59 @@ struct MoneyView: View {
         Button {
             destination = .tripSettings
         } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("No budget, so no pace to keep.")
-                    .font(Typeface.body(13))
-                    .foregroundStyle(Palette.n700)
-                Text("Set one →")
-                    .font(Typeface.body(13, .semibold))
-                    .foregroundStyle(Palette.a700)
-                Spacer(minLength: 0)
-            }
-            .padding(.vertical, Space.s2)
-            .frame(minHeight: 44)
-            // Dashed above only: the section rule beneath is its other edge.
-            .overlay(alignment: .top) { DashedLine().stroke(Palette.divider, style: StrokeStyle(lineWidth: 1, dash: [3, 3])).frame(height: 1) }
-            .contentShape(Rectangle())
+            offer("No budget, so no pace to keep.", verb: "Set one →")
+                .padding(.vertical, Space.s2)
+                .frame(minHeight: 44)
+                // Dashed above only: the section rule beneath is its other edge.
+                .overlay(alignment: .top) { DashedLine().stroke(Palette.divider, style: StrokeStyle(lineWidth: 1, dash: [3, 3])).frame(height: 1) }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("No budget set. Set one.")
+    }
+
+    /// What is missing, and the words that fix it: on one line, or one above
+    /// the other at accessibility sizes, where side by side left the arrow
+    /// alone on a line of its own.
+    private func offer(_ missing: String, verb: String) -> some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
+        return layout {
+            Text(missing)
+                .font(Typeface.body(13))
+                .foregroundStyle(Palette.n700)
+            Text(verb)
+                .font(Typeface.body(13, .semibold))
+                .foregroundStyle(Palette.a700)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Whether this phone can still add to the trip: not the shelf's copy, not
+    /// a closed one.
+    private var canWrite: Bool { !isReadOnly && store.isLive }
+
+    /// "By country" with no countries, which is every trip until somebody
+    /// types one. A door only where the plan can be edited (§5.1).
+    @ViewBuilder
+    private var noCountries: some View {
+        if canWrite, !store.isObserver {
+            Button {
+                planning = true
+            } label: {
+                offer("Nowhere in the plan yet.", verb: "Add a stop →")
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Nowhere in the plan yet. Add a stop.")
+            // The row's height is for the finger; the heading's own gap is
+            // already above it. Stacked, the words fill the height themselves.
+            .padding(.vertical, typeSize.isAccessibilitySize ? 0 : -9)
+        } else {
+            Aside(text: canWrite ? "Nowhere in the plan yet." : "Nowhere was put in the plan.", size: 12)
+        }
     }
 
     /// "Ledger · ฿ ₫ ₩", from the itinerary rather than from a literal.
@@ -328,7 +375,7 @@ struct MoneyView: View {
             let biggest = rows.first?.home ?? 1
 
             if rows.isEmpty {
-                Aside(text: "Nothing logged yet.", size: 12)
+                Aside(text: canWrite ? "Nothing logged yet." : "Nothing was logged.", size: 12)
             } else {
                 ForEach(rows, id: \.category) { row in
                     VStack(alignment: .leading, spacing: Space.s1) {

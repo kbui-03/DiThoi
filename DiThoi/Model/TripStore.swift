@@ -780,6 +780,23 @@ final class TripStore: ObservableObject {
         return seen
     }
 
+    /// What the expense sheet offers as chips: the itinerary's currencies, the
+    /// one they think in, then any other they have already spent in, in the
+    /// order they first did. The rest are behind "another…".
+    ///
+    /// The itinerary alone couldn't say Singapore dollars on a layover or US
+    /// dollars in Cambodia, and once one is in use it is a search through forty
+    /// names each time unless its chip stays. Settlements don't count: what
+    /// they paid each other back in isn't what a counter takes.
+    var expenseCurrencies: [Currency] {
+        var list = tripCurrencies
+        if !list.contains(homeCurrency) { list.append(homeCurrency) }
+        for line in ledger.reversed() where line.kind == .spend && !list.contains(line.currency) {
+            list.append(line.currency)
+        }
+        return list
+    }
+
     var todayPlan: DayPlan? { plan(forDay: dayNumber) }
 
     /// Where an hour on "Today together" stands against the clock.
@@ -2050,17 +2067,22 @@ final class TripStore: ObservableObject {
             let over = projected - budget
             return MoneyForecast(
                 title: "\(country) doesn't fit",
-                body: "At this rate the budget runs out before \(arrival) — about \(homeTextRounded(over)) over, with \(Formatting.spelledCount(nights, "day", spellingUpTo: 0)) still to go.")
+                body: "At this rate the budget runs out before \(arrival), about \(homeTextRounded(over)) over, with \(Formatting.spelledCount(nights, "day", spellingUpTo: 0)) still to go.")
         }
 
-        // "Comfortable" is relative to the budget they set, not a fixed figure.
-        let comfortable = perDay >= pacePerDay
-        let verdict = comfortable
-            ? "above the trip average"
-            : "below the trip average"
+        // "Comfortable" is relative to the budget they set, not a fixed figure
+        // — and the sentence says so. It said "above the trip average", which
+        // is what they have been spending, and nothing here compares with that.
+        //
+        // Judged on the figures as printed, so it never reads "€131/day, more
+        // than the budget's €131 a day".
+        let left = homeTextRounded(perDay)
+        let allowed = homeTextRounded(pacePerDay)
+        let comfortable = perDay >= pacePerDay || left == allowed
+        let verdict = left == allowed ? "right on" : comfortable ? "more than" : "less than"
         return MoneyForecast(
             title: comfortable ? "\(country) is covered" : "\(country) will be tight",
-            body: "At this rate you'll arrive in \(arrival) with \(homeTextRounded(leftOnArrival)) for \(Formatting.spelledCount(nights, "day", spellingUpTo: 0)). That's \(homeTextRounded(perDay))/day — \(verdict).")
+            body: "At this rate you'll arrive in \(arrival) with \(homeTextRounded(leftOnArrival)) for \(Formatting.spelledCount(nights, "day", spellingUpTo: 0)). That's \(left)/day, \(verdict) the budget's \(allowed) a day.")
     }
 
     /// Money's line before day 1: "Not yet · 12 days to go." and, with a

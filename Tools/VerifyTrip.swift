@@ -5175,7 +5175,8 @@ struct Verify {
             let frugal = at(day: day, perDay: 10)
             check("a slow burn covers it",
                   frugal.moneyForecast?.title == "\(last.country) is covered"
-                      && frugal.moneyForecast?.body.hasSuffix("above the trip average.") == true,
+                      && frugal.moneyForecast?.body.hasSuffix(
+                          "/day, more than the budget's \(frugal.homeTextRounded(frugal.pacePerDay)) a day.") == true,
                   "\(String(describing: frugal.moneyForecast))")
 
             // A burn that lands with half a day's worth a night.
@@ -5184,14 +5185,106 @@ struct Verify {
             let tight = at(day: day, perDay: tightBurn)
             check("a burn that leaves under a day's worth is tight",
                   tight.moneyForecast?.title == "\(last.country) will be tight"
-                      && tight.moneyForecast?.body.hasSuffix("below the trip average.") == true,
+                      && tight.moneyForecast?.body.hasSuffix(
+                          "/day, less than the budget's \(tight.homeTextRounded(tight.pacePerDay)) a day.") == true,
                   "\(String(describing: tight.moneyForecast))")
+
+            // The burn that leaves the last country exactly a day's worth a day,
+            // and a hair either side of it: both figures print the same.
+            let evenBurn = (8_000 - pace * Double(max(last.nights, 1))) / (Double(day) + daysUntil)
+            for nudge in [-0.001, 0.001] {
+                let even = at(day: day, perDay: evenBurn + nudge)
+                let figure = even.homeTextRounded(even.pacePerDay)
+                check("two figures that print the same are neither more nor less (\(nudge))",
+                      even.moneyForecast?.title == "\(last.country) is covered"
+                          && even.moneyForecast?.body.hasSuffix(
+                              "That's \(figure)/day, right on the budget's \(figure) a day.") == true,
+                      "\(String(describing: even.moneyForecast))")
+            }
 
             let lavish = at(day: day, perDay: 700)
             check("a burn that spends it all first doesn't fit",
                   lavish.moneyForecast?.title == "\(last.country) doesn't fit"
-                      && lavish.moneyForecast?.body.hasPrefix("At this rate the budget runs out before") == true,
+                      && lavish.moneyForecast?.body.hasPrefix("At this rate the budget runs out before") == true
+                      && lavish.moneyForecast?.body.contains("—") == false,
                   "\(String(describing: lavish.moneyForecast))")
+        }
+
+        print("— currencies the itinerary doesn't have —")
+        do {
+            let fixture = CheckTrip.snapshot()
+            let store = TripStore(storeKey: nil, snapshot: fixture,
+                                  clock: { CheckTrip.date(day: 10, hour: 12, start: fixture.start) },
+                                  ritual: SilentRitualScheduler())
+            store.expenses.removeAll()
+            func spend(_ currency: Currency, day: Int, kind: ExpenseKind = .spend) -> Expense {
+                let line = Expense(date: CheckTrip.date(day: day, hour: 9, start: fixture.start),
+                                   amount: 12, currency: currency, payer: .one, split: .evenly,
+                                   note: "Breakfast", country: "", kind: kind)
+                store.add(line)
+                return line
+            }
+            let planned = store.tripCurrencies + (store.tripCurrencies.contains(store.homeCurrency) ? [] : [store.homeCurrency])
+            check("an empty ledger offers the itinerary's and home", store.expenseCurrencies == planned)
+
+            _ = spend(.usd, day: 5)
+            let layover = spend(.sgd, day: 2)
+            _ = spend(.usd, day: 7)
+            check("one already spent in keeps its chip, once, in the order they were first used",
+                  store.expenseCurrencies == planned + [.sgd, .usd],
+                  "\(store.expenseCurrencies.map(\.code))")
+            _ = spend(planned[0], day: 3)
+            check("and the itinerary's are never offered twice",
+                  store.expenseCurrencies.filter { $0 == planned[0] }.count == 1)
+
+            store.delete(layover.id)
+            check("deleting the only line in it takes the chip away",
+                  store.expenseCurrencies == planned + [.usd])
+            _ = spend(.jpy, day: 8, kind: .transfer)
+            check("paying each other back isn't spending", !store.expenseCurrencies.contains(.jpy))
+
+            store.expenses.removeAll()
+            store.homeCurrency = planned[0]
+            check("a home currency on the itinerary is one chip",
+                  store.expenseCurrencies == store.tripCurrencies)
+        }
+
+        print("— the Save button says what saving writes —")
+        do {
+            let fixture = CheckTrip.snapshot()
+            for (payer, split, share) in [(Payer.one, Split.evenly, 0.5), (.two, .evenly, 0.5),
+                                          (.one, .custom, 0.3), (.both, .evenly, 0.5), (.one, .mineOnly, 0.5)] {
+                for nights in [1, 5] {
+                    let store = TripStore(storeKey: nil, snapshot: fixture,
+                                          clock: { CheckTrip.date(day: 3, hour: 12, start: fixture.start) },
+                                          ritual: SilentRitualScheduler())
+                    store.expenses.removeAll()
+                    let line = Expense(date: store.now, amount: 900, currency: store.homeCurrency, payer: payer,
+                                       split: split, note: "Guesthouse", country: "", customShare: share)
+                    let owed = line.owed(nights: nights)
+                    store.addRepeating(line, nights: nights)
+                    // Against the balance the ledger reaches, not the same sum twice.
+                    let said = owed.map { $0.by == .two ? $0.amount : -$0.amount } ?? 0
+                    check("\(payer) paid, \(split) \(share), ×\(nights): the button and the balance agree",
+                          near(said, store.netBalanceHome, 0.01), "\(said) vs \(store.netBalanceHome)")
+                }
+            }
+            let stay = Expense(date: Date(), amount: 900, currency: .eur, payer: .one, split: .evenly,
+                               note: "Guesthouse", country: "")
+            check("five nights at €900 is €2,250 owed",
+                  stay.owed(nights: 5)?.by == .two && stay.owed(nights: 5)?.amount == 2_250)
+        }
+
+        print("— only a stay repeats —")
+        do {
+            for category in SpendCategory.allCases {
+                check("\(category.label): \(category == .stay ? "five nights are five" : "a number left on the stepper writes one line")",
+                      category.nights(chosen: 5) == (category == .stay ? 5 : 1))
+            }
+            check("never fewer than one", SpendCategory.stay.nights(chosen: 0) == 1)
+            check("a guesthouse is guessed as one, and a coffee isn't",
+                  SpendCategory.inferred(from: "Guesthouse, Old Quarter").repeatsNightly
+                      && !SpendCategory.inferred(from: "Coffee").repeatsNightly)
         }
 
         print("— \"not yet\" on the arrival nudge is for the day —")

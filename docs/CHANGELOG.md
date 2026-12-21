@@ -48,8 +48,29 @@ and move its line into Added / Changed / Fixed under a v1.1 release heading.
   a small map, with "edit" in the corner (`MomentReadView`); hold still edits or
   deletes. An unfinished one still opens the editor.
 
+- **Any currency on an expense.** The sheet uses the setup pickers' chips: the
+  itinerary's currencies, home, any other already spent in, and "another…" for
+  the rest of the forty. A layover in Singapore or dollars in Cambodia can be
+  written down, and once one has been, its chip stays (`expenseCurrencies`).
+  The chips wrap instead of squeezing.
+
+### Changed
+
+- **"How many nights" is only on a stay,** guessed or chosen, and is a stepper,
+  so five and six can be said. Turning the stay into something else hides it
+  and writes one line, whatever it was left on (`SpendCategory.nights`).
+
 ### Fixed
 
+- **The forecast compared with the wrong thing.** It said "above the trip
+  average" about what the budget allows. It says "€278/day, more than the
+  budget's €131 a day", "less than", or "right on" when the two print the same.
+- **The Save button counted one night of a stay.** Five nights at €900 said
+  "owes €450.00" and wrote €2,250 of debt. It says what saving writes now
+  (`Expense.owed(nights:)`); the ledger was always right.
+- **Empty Money said nothing.** "By country" with no plan says "Nowhere in the
+  plan yet. Add a stop →" and opens the plan, and "Recent" says the newest
+  lines will be there. A closed trip says so in the past tense, with no link.
 - **A switched-off feature showed on Today.** With the shared ledger off the
   spent column is gone and the meeting point takes the row; with nightly pages
   off there is no page row.
@@ -153,20 +174,6 @@ Items carried over from the v1 known issues say so.
 
 ### Money
 
-- [ ] **Should · The forecast's copy compares against the wrong thing.**
-  "€283/day — above the trip average" compares with `budgetPerDay`, which is
-  what the budget allows, not what the trip has averaged. Say "more than the
-  budget's €131 a day".
-- [ ] **Should · No way to log a currency the itinerary doesn't have.** The
-  expense sheet offers the legs' currencies and home only, with no
-  "another…" (which the setup pickers have). A layover in Singapore, or
-  dollars in Cambodia, can't be written down. The chips are also an `HStack`
-  that squeezes past five currencies; use `FlowRow`.
-- [ ] **Should · Empty Money says nothing.** With no lines, "Recent" is a
-  bare heading over "Tap a line to edit it", and "By country" is empty on a
-  trip with no legs. Each needs its own sentence.
-- [ ] **Should · "How many nights" sits on every expense.** "×7" on a coffee
-  means nothing. Show it for lodging (or call it "repeat").
 - [ ] **Should · (carried over)** The rates are today's, so the CSV's home
   column and every converted figure move with the rate instead of recording
   what a line cost the day it was spent. Store the rate on the line at save.

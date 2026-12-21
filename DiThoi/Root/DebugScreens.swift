@@ -161,6 +161,20 @@ enum DebugScreen {
         }
     }
 
+    /// `-seedLayover` buys an S$18.50 breakfast on day 1, in a currency no
+    /// stop on the itinerary uses, so its chip has something to remember.
+    static var wantsLayover: Bool {
+        ProcessInfo.processInfo.arguments.contains("-seedLayover")
+    }
+
+    @MainActor
+    static func seedLayover(into store: TripStore) {
+        guard !store.ledger.contains(where: { $0.currency == .sgd }) else { return }
+        store.add(Expense(date: store.expenseDate(forDay: 1), amount: 18.5, currency: .sgd,
+                          payer: .one, split: .evenly, note: "Breakfast at Changi",
+                          country: store.expenseCountry(forDay: 1)))
+    }
+
     @MainActor
     static func seedSpending(into store: TripStore) {
         guard store.expenses.live.isEmpty, store.dayNumber >= 1 else { return }
@@ -972,6 +986,7 @@ struct DebugScreenHost: View {
                 store.itinerary.removeSegment(hue.id)
             }
             if DebugScreen.wantsSpending { DebugScreen.seedSpending(into: store) }
+            if DebugScreen.wantsLayover { DebugScreen.seedLayover(into: store) }
             if DebugScreen.wantsLetters { DebugScreen.seedLetters(into: store) }
             if DebugScreen.wantsNoBudget { store.budget = 0 }
             if DebugScreen.wantsPreTrip { DebugScreen.seedPreTrip(into: store) }
@@ -1144,6 +1159,10 @@ struct DebugScreenHost: View {
             } else {
                 ArchivedTrailPreview(snapshot: store.snapshot)
             }
+        case "archivedmoney":
+            // The ledger as the shelf opens it. With no seeds it is the empty
+            // one on a closed trip, whose sentences are in the past tense.
+            ArchivedTrailPreview(snapshot: store.snapshot, showsMoney: true)
         case "trailmap":
             // The full-screen trail with the first stamp's card up, so the
             // card is photographed rather than the prompt every time.
@@ -1154,7 +1173,13 @@ struct DebugScreenHost: View {
             // Every moment, past the three the trail lists.
             NavigationStack { MomentsView() }
         case "addexpense":
-            AddExpenseView()
+            // `-note "Guesthouse" -nights 5` types a stay, which is the only
+            // thing that draws the nights stepper.
+            if let note = DebugScreen.value(for: "-note") {
+                AddExpenseView(typed: (note, 900, DebugScreen.value(for: "-nights").flatMap(Int.init) ?? 1))
+            } else {
+                AddExpenseView()
+            }
         case "editexpense":
             // A line with cents where there is one — `-seedSpending` pays a
             // card in euros on day 2 — so the point key and an earlier day
@@ -1433,11 +1458,14 @@ struct DebugScreenHost: View {
         }
     }
 }
-/// `-screen archivedtrail`: a frozen trip's trail in a keyless store.
+/// `-screen archivedtrail` and `archivedmoney`: a frozen trip's trail, or its
+/// ledger, in a keyless store.
 private struct ArchivedTrailPreview: View {
     @StateObject private var archived: TripStore
+    private let showsMoney: Bool
 
-    init(snapshot: TripSnapshot) {
+    init(snapshot: TripSnapshot, showsMoney: Bool = false) {
+        self.showsMoney = showsMoney
         var closed = snapshot
         closed.closedOn = Date()
         _archived = StateObject(wrappedValue: TripStore(storeKey: nil, snapshot: closed,
@@ -1445,7 +1473,9 @@ private struct ArchivedTrailPreview: View {
     }
 
     var body: some View {
-        NavigationStack { TrailView(embedsNavigation: false) }
+        NavigationStack {
+            if showsMoney { MoneyView(embedsNavigation: false) } else { TrailView(embedsNavigation: false) }
+        }
             .environmentObject(archived)
             .environment(\.isReadOnly, true)
     }

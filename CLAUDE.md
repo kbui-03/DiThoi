@@ -47,7 +47,7 @@ DiThoiWidget/      WidgetBundle, DayWidget (timeline), MarkMomentControl (iOS 18
 docs/              README, architecture, expansion, CHANGELOG; archive/
 Tools/             run-checks.sh, CheckTrip.swift, VerifyTrip.swift,
                    render-icons.sh, RenderIcons, build-cities.sh
-Screenshots/       127 files: most screens, some at AX sizes
+Screenshots/       133 files: most screens, some at AX sizes
 ```
 
 About 48k lines of Swift, 9k of them checks, no third-party dependencies. Not every model rule is in a
@@ -56,16 +56,16 @@ check: `Features/` and `Root/` aren't compiled by the checks.
 ## Before you change anything
 
 ```bash
-./Tools/run-checks.sh          # 1,913 model assertions, macOS, no simulator
+./Tools/run-checks.sh          # 1,940 model assertions, macOS, no simulator
 ./Tools/render-icons.sh        # regenerates the icon set and re-tests actool
 ```
 
 - Run the checks after touching `Model/` or `Shared/`. They also run two stores
   against one loopback box, which is how sync is verified with no account. (§6.1)
 - Reach any screen with `xcrun simctl launch <device> com.lovedones.dithoi
-  -resetTrip -screen <route>`. There are 86 routes, plus `-day N` (zero or
+  -resetTrip -screen <route>`. There are 87 routes, plus `-day N` (zero or
   negative allowed), `-seedItinerary`, `-seedJournal`, `-seedSpending`,
-  `-seedLetters` (with `-openLetter`), `-noBudget`, `-planned`, `-seedPreTrip`,
+  `-seedLayover`, `-seedLetters` (with `-openLetter`), `-noBudget`, `-planned`, `-seedPreTrip`,
   `-featuresOff a,b`, `-skip CODES`, `-unplaced CODES`, `-lastLetter`,
   `-bottom`, `-meetingDaysAgo N`, `-seedMeetingHistory` and `-clock HH:mm`. The empty states are half of what there is to look at, which is
   why seeding is a flag, not a route. (§6.2)
@@ -416,6 +416,14 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
 - No budget is no verdict on Money either: `moneyHeadline`, `burnLine`,
   `budgetComparison` and the forecast all ask `hasBudget`. `budgetNudgeShows`
   is this phone's, never on the payload, and stops at three. (§3.4)
+- The forecast compares with `pacePerDay` and says "the budget's", never "the
+  trip average", judged on the figures as printed. (§3.4)
+- The expense sheet offers `expenseCurrencies` through `CurrencyChips`: the
+  itinerary's, home, then any already spent in. Never the itinerary's alone.
+  (§3.4)
+- Only a stay repeats: ask `SpendCategory.nights(chosen:)`, never the stepper's
+  own number, which outlives being hidden. The Save button's debt is
+  `Expense.owed(nights:)`, every night of it. (§3.4)
 - `spent(inCountry:)` counts every line in the country through today's rate and
   says `converted`. Settle up lists `settleCurrencies`, never `tripCurrencies`.
   (§3.4)

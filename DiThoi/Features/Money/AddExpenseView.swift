@@ -16,6 +16,10 @@ struct AddExpenseView: View {
     /// Called with the line once it has been deleted from here, so the screen
     /// underneath can offer the undo — the sheet is gone before it could.
     var onDelete: ((Expense) -> Void)?
+    #if DEBUG
+    /// What `-screen addexpense -note … -nights n` has typed, for photographs.
+    var typed: (note: String, amount: Double, nights: Int)?
+    #endif
 
     @State private var entry = AmountEntry(currency: .thb)
     @State private var payer: Payer = .one
@@ -45,7 +49,7 @@ struct AddExpenseView: View {
 
     private var current: Fields {
         Fields(entry: entry, payer: payer, split: split,
-               note: note, customShare: customShare, nights: nights,
+               note: note, customShare: customShare, nights: nightsToWrite,
                day: day, category: category)
     }
 
@@ -58,6 +62,14 @@ struct AddExpenseView: View {
     /// What the note says it was, until somebody says otherwise.
     private var guessedCategory: SpendCategory {
         editing?.correctedCategory ?? SpendCategory.inferred(from: note)
+    }
+
+    /// What it will be saved as: the chip somebody chose, or the guess.
+    private var shownCategory: SpendCategory { category ?? guessedCategory }
+
+    /// The stepper's number where it is on screen, and one where it isn't.
+    private var nightsToWrite: Int {
+        editing == nil ? shownCategory.nights(chosen: nights) : 1
     }
 
     /// Whoever didn't pay — the person a custom split is being carved out for.
@@ -132,23 +144,32 @@ struct AddExpenseView: View {
                     // becomes four dated a night apart, each its own entry, so
                     // any of them can still be edited or deleted on its own.
                     //
+                    // Only for a stay, which is the one thing paid for by the
+                    // night. It sat on every expense, and "×7" on a coffee
+                    // means nothing. A stepper, as the plan's nights are: the
+                    // chips went 1, 2, 3, 4, 7, so five couldn't be said.
+                    //
                     // Only when writing a new one: repeating is how a line gets
                     // made, not something a line has. Offering it here on an
                     // edit would have to mean either "turn this one into four"
                     // or "add three more", and neither is what the chip says.
-                    if editing == nil {
-                        Mono("How many nights", size: 10)
-                            .padding(.top, Space.s3)
-                            .padding(.bottom, 8)
-
-                        HStack(spacing: Space.s2) {
-                            ForEach([1, 2, 3, 4, 7], id: \.self) { count in
-                                Chip(text: count == 1 ? "once" : "×\(count)", selected: nights == count) {
-                                    nights = count
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                }
-                            }
+                    if editing == nil, shownCategory.repeatsNightly {
+                        HStack {
+                            Mono("How many nights", size: 10)
+                                .accessibilityHidden(true)
+                            Spacer(minLength: 8)
+                            Stepper("How many nights", value: $nights, in: 1...120)
+                                .labelsHidden()
+                                .accessibilityValue(Formatting.spelledCount(nights, "night", spellingUpTo: 0))
+                            Text("\(nights)")
+                                .font(Typeface.mono(14))
+                                .monospacedDigit()
+                                .foregroundStyle(Palette.a700)
+                                .lineLimit(1)
+                                .frame(minWidth: 34, alignment: .trailing)
+                                .accessibilityHidden(true)
                         }
+                        .padding(.top, Space.s4)
 
                         if nights > 1 {
                             Aside(text: "\(nights) lines, one a night, \(currency.format(amount)) each — \(currency.format(amount * Double(nights))) in total.",
@@ -223,6 +244,13 @@ struct AddExpenseView: View {
             guard let line = editing else {
                 entry = AmountEntry(currency: store.localCurrency)
                 payer = store.role == .one ? .one : .two
+                #if DEBUG
+                if let typed {
+                    note = typed.note
+                    nights = typed.nights
+                    entry = AmountEntry(amount: typed.amount, currency: store.localCurrency)
+                }
+                #endif
                 return
             }
             // Only to the currency's own places, which is why
@@ -269,33 +297,13 @@ struct AddExpenseView: View {
         .accessibilityLabel("Amount \(currency.format(amount))")
     }
 
-    /// The currencies this itinerary will actually make them spend, plus the
-    /// one they think in.
-    private var pickerCurrencies: [Currency] {
-        var options = store.tripCurrencies
-        if !options.contains(store.homeCurrency) { options.append(store.homeCurrency) }
-        return options
-    }
-
+    /// The likely ones as chips, every other behind "another…" — the setup
+    /// pickers' own control, so a layover or dollars in Cambodia can be written
+    /// down. It was a row of equal tiles with no way past the itinerary, and
+    /// squeezed once there were five.
     private var currencyPicker: some View {
-        HStack(spacing: 6) {
-            ForEach(pickerCurrencies) { option in
-                Button {
-                    entry.switchCurrency(to: option)
-                } label: {
-                    Mono(option.chipLabel, size: 11, trackingRatio: 0.06,
-                         color: currency == option ? Palette.a700 : Palette.n600)
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: 38)
-                        .background(RoundedRectangle(cornerRadius: Radius.sm).fill(currency == option ? Palette.a100 : .clear))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: Radius.sm)
-                                .strokeBorder(currency == option ? Palette.accent : Palette.divider, lineWidth: 1)
-                        )
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
+        CurrencyChips(selected: currency, suggested: store.expenseCurrencies) {
+            entry.switchCurrency(to: $0)
         }
         .padding(.top, Space.s3)
     }
@@ -363,7 +371,7 @@ struct AddExpenseView: View {
             ForEach(SpendCategory.allCases) { option in
                 let isGuess = category == nil && option == guessedCategory
                 Chip(text: isGuess ? "\(option.label) · guessed" : option.label,
-                     selected: (category ?? guessedCategory) == option) {
+                     selected: shownCategory == option) {
                     category = option
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 }
@@ -373,13 +381,11 @@ struct AddExpenseView: View {
 
     private var saveTitle: String {
         guard amount > 0 else { return "Save" }
-        let owed = Expense(date: store.now, amount: amount, currency: currency,
+        let line = Expense(date: store.now, amount: amount, currency: currency,
                            payer: payer, split: split, note: note,
                            country: store.countryNow, customShare: customShare)
-            .balanceFactor * amount
-        guard abs(owed) > 0.005 else { return "Save" }
-        let who = owed > 0 ? Traveller.two : .one
-        return "Save · \(store.name(for: who)) owes \(currency.format(abs(owed)))"
+        guard let owed = line.owed(nights: nightsToWrite) else { return "Save" }
+        return "Save · \(store.name(for: owed.by)) owes \(currency.format(owed.amount))"
     }
 
     private func save() {
@@ -412,8 +418,8 @@ struct AddExpenseView: View {
                               correctedCategory: category ?? editing?.correctedCategory)
         if editing != nil {
             store.update(expense)
-        } else if nights > 1 {
-            store.addRepeating(expense, nights: nights)
+        } else if nightsToWrite > 1 {
+            store.addRepeating(expense, nights: nightsToWrite)
         } else {
             store.add(expense)
         }

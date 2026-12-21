@@ -650,6 +650,34 @@ intact in the last country.
 Bookings that reach the budget are said once (`bookingsUsedTheBudget`), never
 as days behind, and leave `budgetComparison` nothing to compare with.
 
+**The forecast says what it compares with.** "€283/day — above the trip average"
+compared with `pacePerDay`, what the budget allows, while "average" means what
+they have been spending. It reads "€278/day, more than the budget's €131 a day".
+More, less or "right on" is judged on the two figures as printed, title
+included, or a few cents' difference reads "€131/day, more than the budget's
+€131 a day".
+
+**The expense sheet isn't limited to the itinerary's currencies.** It offered
+the legs' and home, so a layover in Singapore or dollars in Cambodia couldn't be
+written down. `expenseCurrencies` adds any other already spent in, in the order
+they were first used, and `CurrencyChips` has the rest behind "another…". The
+remembering matters: without it, a month of paying in dollars is a search
+through forty names each time. Settlements don't count, because what they paid
+each other back in isn't what a counter takes.
+
+**Only a stay repeats.** "How many nights" sat on every expense, coffee
+included. It is drawn while the category, guessed or chosen, is `.stay`, and it
+is a stepper, because the chips went 1, 2, 3, 4, 7. The category follows the
+note, so the stepper can vanish with a number still in it: saving and the
+unsaved-work check both ask `SpendCategory.nights(chosen:)`, which is one for
+everything else. The Save button's "owes" is `Expense.owed(nights:)`: it was
+worked out from one line, so five nights at €900 said €450 and wrote €2,250. It
+is checked against the balance the ledger reaches after saving.
+
+**Every empty section on Money has its own sentence.** "By country" with no
+countries is a way into the plan, but only where the plan can be edited; a
+closed trip's sentences are in the past tense.
+
 ### 3.5 Syncing (`Syncing.swift`, `SyncTransports.swift`, `SyncCoordinator.swift`)
 
 The design is built around two people sharing one trip. Making that true meant
@@ -2375,10 +2403,13 @@ To reach a screen without walking a flow (`#if DEBUG`, out of Release):
 xcrun simctl launch <device> com.lovedones.dithoi -resetTrip -screen money
 ```
 
-86 routes. `readmoment` is a moment opened from the trail (with a photograph
+87 routes. `readmoment` is a moment opened from the trail (with a photograph
 under `-seedJournal`), `placestop` the map that places a stop (Tha Ton, which
 the city list doesn't know), and `archivedtrail` the trail as the shelf opens
-it. `-skip CNX,HUE` says they didn't go to those stamps and `-unplaced HUE`
+it (`archivedmoney` is the ledger the same way, and with no seeds the empty one).
+`addexpense -note "Guesthouse" -nights 5` types a stay, which is what draws the
+nights stepper, and `-seedLayover` buys breakfast in Singapore dollars, which no
+seeded stop uses. `-skip CNX,HUE` says they didn't go to those stamps and `-unplaced HUE`
 takes a position away, both after the seeds and both needing
 `-seedItinerary`; `-lastLetter` adds a letter sealed to the last stamp to
 `-seedLetters`; `-title` is what `addstop` has typed; `-bottom` opens every
@@ -2492,7 +2523,7 @@ Three traps in the routes themselves, all learned the hard way:
   same argument applies to any conditional warning: a route that can only reach
   the quiet branch signs the screen off having never shown the loud one.
 
-127 screenshots — most screens, some at accessibility sizes — are in
+133 screenshots — most screens, some at accessibility sizes — are in
 [Screenshots/](../Screenshots), at the repository root.
 
 **A Simulator window can stop repainting while the device is fine.** After a
