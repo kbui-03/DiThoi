@@ -32,6 +32,21 @@ and move its line into Added / Changed / Fixed under a v1.1 release heading.
   off the picker and the book's meeting pages on both phones, until somebody
   agrees it again. A synced tombstone (`forgottenMeetingPlaces`), because the
   history unions. Tonight's point can't be forgotten.
+- **"We didn't go" on the trail.** Under "I'm standing in it" ("We're not
+  going" while its days are still to come), after a question that names the
+  letters sealed to that stop. The stamp stays, unearned and struck through,
+  the trail moves on, and tapping it arrives after all or puts it back. A
+  letter sealed to the last stamp opens once every stop that wasn't skipped is
+  stamped; if skipping the final one would open it, the question says so. The
+  book's stamps page says "You didn't go to Huế." (`Stamp.skippedOn`).
+- **Placing a stop the city list doesn't know** (carried over from v1). "Not
+  on the map yet · place it", on the trail and in the itinerary sheets, opens a
+  full map under a fixed cross, with the nearest town said from the bundled
+  list so it works offline. The stop then has a distance, a mark ahead and the
+  arrival nudge before anybody stands in it (`PlaceStopView`).
+- **A moment you can read.** Tapping one opens its photo, line, day, place and
+  a small map, with "edit" in the corner (`MomentReadView`); hold still edits or
+  deletes. An unfinished one still opens the editor.
 
 ### Fixed
 
@@ -95,6 +110,18 @@ and move its line into Added / Changed / Fixed under a v1.1 release heading.
   a door only where the trip is live, not read-only and not the observer's,
   and `setMeetingPoint` refuses a closed trip and says so, so the picker's
   success haptic plays only when the point was kept.
+- **A skipped stop blocked the rest of the trail.** `nextStamp` was the first
+  unearned one whatever happened; it steps over a skipped stop now.
+- **An archived trip's trail hid its moments.** They are listed and can be
+  read; only the ways to make, edit or delete one are gone. A trip with none
+  draws no heading.
+- **An arrival could be taken back by the other phone.** Stamps merged by the
+  later edit alone, so a phone that renumbered or skipped a stop minutes after
+  the other stood in it un-earned the stamp, with its letter still open. An
+  earned stamp now outranks any later copy that isn't
+  (`mergedKeepingArrivals`); a removal still wins.
+- **A letter could say it opened in a stop they skipped.** One that opens on
+  a skipped stop's planned days names no place.
 
 ## [v1.1] — to-do
 
@@ -123,23 +150,6 @@ Items carried over from the v1 known issues say so.
   trail and Papers with their helper lines gone. The Today fixes are shot at
   the default size only (`v11-today-*`, `v11-meetingpoint-*`): the countdown
   and the picker's two lists still want an AX pass.
-
-### Trail
-
-- [ ] **Should · A skipped stop blocks the rest of the trail.** `nextStamp` is
-  strictly the first unearned one, so a stop they decided not to go to stops
-  every later stamp (and every letter sealed to one) until somebody opens the
-  itinerary editor and removes it. Offer "We didn't go" beside "I'm standing
-  in it": it leaves the stamp unearned and moves on, and the book can say so.
-- [ ] **Should · An archived trip's trail hides its moments.** `momentsSection`
-  is behind `!isReadOnly`, so the shelf's "Open it again · The trail" shows no
-  moments at all. Read-only should mean "no editing", not "nothing listed".
-- [ ] **Should · (carried over)** A typed stop the city list doesn't know (a
-  camp, a village under 15,000 people) still has no position until somebody
-  stands in it.
-- [ ] **Nice · A moment you can read.** Tapping a moment opens the editor.
-  Open a read view (the photo large, the line, the day and place, a small map)
-  with "edit" in its corner; hold still edits or deletes.
 
 ### Money
 

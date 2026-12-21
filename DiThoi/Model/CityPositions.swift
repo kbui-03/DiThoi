@@ -74,6 +74,29 @@ struct CityPositions {
         return nil
     }
 
+    /// The biggest city in a country, for a map with nothing nearer to open on.
+    func largest(inCountry country: String) -> Position? {
+        guard let code = code(forCountry: country), let row = lines[code]?.first else { return nil }
+        return Self.named(row)?.position
+    }
+
+    /// The nearest town on the list to a point, inside one country: what says
+    /// where a hand-placed stop is when the map has no tiles to say it with.
+    func nearest(to position: Position, inCountry country: String) -> (name: String, position: Position)? {
+        guard let code = code(forCountry: country), let rows = lines[code] else { return nil }
+        return rows.compactMap(Self.named)
+            .map { (town: $0, km: Geo.kilometres($0.position.latitude, $0.position.longitude,
+                                                 position.latitude, position.longitude)) }
+            .min { $0.km < $1.km }?.town
+    }
+
+    private static func named(_ row: Substring) -> (name: String, position: Position)? {
+        let columns = row.split(separator: "\t", maxSplits: 5, omittingEmptySubsequences: false)
+        guard columns.count >= 5, let latitude = Double(columns[1]), let longitude = Double(columns[2])
+        else { return nil }
+        return (String(columns[4]), Position(latitude: latitude, longitude: longitude))
+    }
+
     private static let aliases: [(String, String)] = [
         ("Viet Nam", "VN"), ("Korea", "KR"), ("Republic of Korea", "KR"),
         ("UK", "GB"), ("Great Britain", "GB"), ("Britain", "GB"), ("England", "GB"),

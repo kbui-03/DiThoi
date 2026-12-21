@@ -1076,6 +1076,10 @@ struct Stamp: Identifiable, Codable, Hashable {
     var city: String            // Bangkok
     var index: Int              // 1…11
     var earnedOn: Date?
+    /// When they said they weren't going, or didn't. The stamp stays unearned
+    /// and the trail moves on past it. Reversible, unlike `earnedOn`, and
+    /// standing in the place after all clears it. Read `skipped`, never this.
+    var skippedOn: Date?
     /// Copy shown on the full-screen moment when it is earned.
     var arrivalNote: String
     /// Letter number this stamp releases, if any.
@@ -1093,6 +1097,11 @@ struct Stamp: Identifiable, Codable, Hashable {
     var deletedAt: Date?
 
     var earned: Bool { earnedOn != nil }
+    /// Passed over. An arrival always outranks it.
+    var skipped: Bool { !earned && skippedOn != nil }
+    /// Still to come: not earned, and nobody has said they aren't going.
+    /// "Unearned" stopped meaning this the day a stop could be skipped.
+    var isAhead: Bool { !earned && skippedOn == nil }
     var hasLocation: Bool { latitude != 0 || longitude != 0 }
 
     /// Great-circle distance to another stamp, in kilometres.
@@ -1106,10 +1115,12 @@ struct Stamp: Identifiable, Codable, Hashable {
     }
 
     init(id: UUID = UUID(), code: String, city: String, index: Int, earnedOn: Date? = nil,
+         skippedOn: Date? = nil,
          arrivalNote: String, unlocksLetter: Int? = nil,
          latitude: Double = 0, longitude: Double = 0, segmentID: UUID? = nil,
          updatedAt: Date? = nil, deletedAt: Date? = nil) {
         self.segmentID = segmentID
+        self.skippedOn = skippedOn
         self.id = id
         self.code = code
         self.city = city
@@ -1130,6 +1141,7 @@ struct Stamp: Identifiable, Codable, Hashable {
         city = try c.decode(String.self, forKey: .city)
         index = try c.decode(Int.self, forKey: .index)
         earnedOn = try c.decodeIfPresent(Date.self, forKey: .earnedOn)
+        skippedOn = try c.decodeIfPresent(Date.self, forKey: .skippedOn)
         arrivalNote = try c.decode(String.self, forKey: .arrivalNote)
         unlocksLetter = try c.decodeIfPresent(Int.self, forKey: .unlocksLetter)
         latitude = try c.decodeIfPresent(Double.self, forKey: .latitude) ?? 0
@@ -1141,6 +1153,27 @@ struct Stamp: Identifiable, Codable, Hashable {
 }
 
 extension Stamp: SyncableRecord {}
+
+extension Array where Element == Stamp {
+    /// The ordinary merge, except that nothing un-earns a stamp.
+    ///
+    /// Last-writer-wins alone let a later copy that never heard of an arrival
+    /// take it back: one phone stands in Huế at ten, the other skips Huế (or
+    /// only drags a stop, which renumbers it) at five past, and the stamp was
+    /// gone with the letter it opened still open. The earned copy is the
+    /// record, so it is kept whole, under the later date so that it settles
+    /// the same way on both phones. A removal still wins as it always did.
+    func mergedKeepingArrivals(with other: [Stamp]) -> [Stamp] {
+        var arrivals: [UUID: Stamp] = [:]
+        for stamp in self + other where stamp.earned && !stamp.isDeleted { arrivals[stamp.id] = stamp }
+        return merged(with: other).map { winner in
+            guard !winner.earned, !winner.isDeleted, var kept = arrivals[winner.id] else { return winner }
+            kept.index = winner.index
+            kept.updatedAt = Swift.max(kept.updatedAt, winner.updatedAt)
+            return kept
+        }
+    }
+}
 
 // MARK: - Journal
 
@@ -1817,7 +1850,7 @@ struct MoneyForecast: Equatable, Sendable {
 enum UsageHint: String, Codable, CaseIterable, Sendable {
     /// Money's recent lines and the whole ledger: tap edits, hold deletes.
     case ledgerLine
-    /// The trail's moments and the full list: tap edits, hold deletes.
+    /// The trail's moments and the full list: tap reads, hold edits or deletes.
     case moment
     /// Papers' documents: tap opens, hold edits or deletes.
     case document

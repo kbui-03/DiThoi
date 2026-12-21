@@ -319,7 +319,7 @@ struct ItineraryEditorView: View {
                     Mono(locked, size: 9.5, trackingRatio: 0.08)
                     Spacer(minLength: 0)
                 } else {
-                    Mono(stamp.city, size: 9.5, trackingRatio: 0.08)
+                    Mono(stamp.skipped ? "\(stamp.city) · skipped" : stamp.city, size: 9.5, trackingRatio: 0.08)
                     Spacer(minLength: 0)
                     Button {
                         editingWaypoint = stamp
@@ -571,30 +571,71 @@ private struct StampFields: View {
 /// (`addWaypoint`), and a stop with no stamp has nowhere it needs one. Said
 /// because a stop the list can't find has no nudge and no distance until
 /// somebody stands in it, and that should not be a surprise on the day.
+///
+/// Or until somebody places it. A camp and a village under 15,000 people are
+/// on no list, so where the list has no answer the line is a way to give one.
 private struct OnTheMapLine: View {
     @EnvironmentObject private var store: TripStore
-    let places: [String]
+    /// The place the stamp is for.
+    let city: String
     let country: String
+    /// The stop, once it exists: the map opens beside its neighbour.
+    var segmentID: UUID?
+    /// False with no stamp to put a position on.
+    var canPlace: Bool
+    /// What the stamp already carries, however it got it.
+    var existing: CityPositions.Position?
+    @Binding var placed: PlacedByHand?
+    @State private var placing = false
 
     var body: some View {
-        if let first = places.first, !country.trimmingCharacters(in: .whitespaces).isEmpty {
-            let found = store.position(ofCity: first, inCountry: country)
+        if !city.isEmpty, !country.trimmingCharacters(in: .whitespaces).isEmpty {
+            let listed = store.position(ofCity: city, inCountry: country)
+            let byHand = placed?.position(for: city) ?? (listed == nil ? existing : nil)
+            let found = byHand ?? listed
             VStack(alignment: .leading, spacing: 2) {
-                Mono(found.map { "on the map · \(Self.coordinate($0))" } ?? "not on the map yet",
-                     size: 9.5, trackingRatio: 0.08, color: found == nil ? Palette.n600 : Palette.a700)
-                Aside(text: found == nil
-                      ? "It gets a position the first time you arrive."
-                      : "From the city list on this phone. No signal needed.",
-                      size: 11.5, color: Palette.n600)
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    Mono(found.map { "on the map · \($0.said)" } ?? "not on the map yet",
+                         size: 9.5, trackingRatio: 0.08, color: found == nil ? Palette.n600 : Palette.a700)
+                    if listed == nil, canPlace {
+                        Spacer(minLength: Space.s2)
+                        Button { placing = true } label: {
+                            Mono(found == nil ? "place it" : "move it", size: 9.5, trackingRatio: 0.08, color: Palette.a700)
+                                .padding(.vertical, 8)
+                                .padding(.leading, Space.s3)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Aside(text: line(byHand: byHand, listed: listed), size: 11.5, color: Palette.n600)
             }
             .padding(.top, 6)
+            .fullScreenCover(isPresented: $placing) {
+                PlaceStopView(name: city, country: country, segmentID: segmentID, current: byHand) {
+                    placed = PlacedByHand(city: city, position: $0)
+                }
+            }
         }
     }
 
-    private static func coordinate(_ position: CityPositions.Position) -> String {
-        let lat = Formatting.decimal(abs(position.latitude), places: 2, grouping: false)
-        let lon = Formatting.decimal(abs(position.longitude), places: 2, grouping: false)
-        return "\(lat) \(position.latitude < 0 ? "S" : "N"), \(lon) \(position.longitude < 0 ? "W" : "E")"
+    private func line(byHand: CityPositions.Position?, listed: CityPositions.Position?) -> String {
+        if let byHand { return store.nearestTownLine(to: byHand, inCountry: country) ?? "Placed by hand." }
+        if listed != nil { return "From the city list on this phone. No signal needed." }
+        return canPlace
+            ? "The city list doesn't know it. Place it, or it gets a position the first time you arrive."
+            : "It gets a position the first time you arrive."
+    }
+}
+
+/// A position somebody gave a place that is still being typed. It belongs to
+/// the name it was given for: change the name and it is not that place's.
+private struct PlacedByHand: Equatable {
+    let city: String
+    let position: CityPositions.Position
+
+    func position(for name: String) -> CityPositions.Position? {
+        name.trimmingCharacters(in: .whitespaces) == city.trimmingCharacters(in: .whitespaces) ? position : nil
     }
 }
 
@@ -660,6 +701,7 @@ struct AddStopView: View {
     var initialTitle = ""
 
     @State private var title = ""
+    @State private var placed: PlacedByHand?
     @State private var nights = 3
     @State private var code = ""
     @State private var city = ""
@@ -709,7 +751,10 @@ struct AddStopView: View {
 
                     Rectangle().fill(Palette.accent).frame(height: 1)
 
-                    OnTheMapLine(places: places, country: leg.country)
+                    OnTheMapLine(city: places.contains(city) ? city : places.first ?? "",
+                                 country: leg.country,
+                                 canPlace: !trimmedCode.isEmpty && !store.appendCost().refused,
+                                 placed: $placed)
 
                     HStack {
                         Mono("Nights", size: 10)
@@ -749,7 +794,7 @@ struct AddStopView: View {
         let made = store.addSegment(title: trimmedTitle, nights: nights, toLeg: leg.id)
         if let made, !trimmedCode.isEmpty {
             store.addWaypoint(code: trimmedCode, city: city, arrivalNote: arrivalNote,
-                              toSegment: made.id)
+                              toSegment: made.id, placedAt: placed?.position(for: city))
         }
         dismiss()
     }
@@ -761,6 +806,7 @@ private struct AddCountryView: View {
 
     @State private var country = ""
     @State private var firstStop = ""
+    @State private var placed: PlacedByHand?
     /// The likely currency once the country is typed, until somebody picks
     /// one. It was baht for every new country.
     @State private var currency: Currency = .eur
@@ -797,7 +843,10 @@ private struct AddCountryView: View {
                         .padding(.top, Space.s3)
                         .padding(.bottom, 4)
                     UnderlinedField(text: $firstStop, placeholder: "Siem Reap")
-                    OnTheMapLine(places: places, country: country)
+                    OnTheMapLine(city: places.contains(city) ? city : places.first ?? "",
+                                 country: country,
+                                 canPlace: !trimmedCode.isEmpty && !store.appendCost().refused,
+                                 placed: $placed)
 
                     Mono("They spend", size: 10)
                         .padding(.top, Space.s3)
@@ -867,7 +916,7 @@ private struct AddCountryView: View {
                                 nights: nights)
         if let made, !trimmedCode.isEmpty {
             store.addWaypoint(code: trimmedCode, city: city, arrivalNote: arrivalNote,
-                              toSegment: made.id)
+                              toSegment: made.id, placedAt: placed?.position(for: city))
         }
         dismiss()
     }
@@ -890,6 +939,7 @@ private struct WaypointEditorView: View {
     @State private var code = ""
     @State private var city = ""
     @State private var arrivalNote = ""
+    @State private var placed: PlacedByHand?
     @State private var confirmingRemoval = false
     @State private var askingToDiscard = false
 
@@ -898,8 +948,21 @@ private struct WaypointEditorView: View {
     /// A new stamp's code and city seed themselves, so only the note counts
     /// as typed; an existing one is dirty when any field moved.
     private var isDirty: Bool {
-        guard let stamp else { return !arrivalNote.isEmpty }
+        guard let stamp else { return !arrivalNote.isEmpty || placed != nil }
         return code != stamp.code || city != stamp.city || arrivalNote != stamp.arrivalNote
+            || placed?.position(for: city) != nil
+    }
+
+    /// The stop's country, off the stop rather than the stamp, which may not
+    /// exist yet.
+    private var country: String? {
+        guard let segment else { return nil }
+        return store.legs.first { $0.segments.contains { $0.id == segment.id } }?.country
+    }
+
+    private var existingPosition: CityPositions.Position? {
+        guard let stamp, stamp.hasLocation, city == stamp.city else { return nil }
+        return .init(latitude: stamp.latitude, longitude: stamp.longitude)
     }
 
     private var trimmedCode: String {
@@ -921,7 +984,13 @@ private struct WaypointEditorView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     Display(text: segment?.title ?? city, size: 30)
-                        .padding(.bottom, Space.s3)
+
+                    if let country {
+                        OnTheMapLine(city: city, country: country, segmentID: segment?.id,
+                                     canPlace: true, existing: existingPosition, placed: $placed)
+                    }
+
+                    Color.clear.frame(height: Space.s3)
 
                     if isNew, let warning = store.appendCost().message {
                         Panel(border: Palette.a300, fill: Palette.a100) {
@@ -1019,10 +1088,11 @@ private struct WaypointEditorView: View {
 
     private func save() {
         if let stamp {
-            store.updateWaypoint(stamp.id, code: trimmedCode, city: city, arrivalNote: arrivalNote)
+            store.updateWaypoint(stamp.id, code: trimmedCode, city: city, arrivalNote: arrivalNote,
+                                 placedAt: placed?.position(for: city))
         } else if let segment {
             store.addWaypoint(code: trimmedCode, city: city, arrivalNote: arrivalNote,
-                              toSegment: segment.id)
+                              toSegment: segment.id, placedAt: placed?.position(for: city))
         }
         dismiss()
     }

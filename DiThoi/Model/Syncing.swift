@@ -219,7 +219,8 @@ enum SyncMerge {
     /// Merge two copies of the shared trip.
     ///
     /// - append-only collections (expenses, stamps, settlements, day plans,
-    ///   show-this cards) union by id, last writer winning on a genuine clash;
+    ///   show-this cards) union by id, last writer winning on a genuine clash,
+    ///   except that an earned stamp is never un-earned;
     /// - the settings and the itinerary are single documents, last-writer-wins,
     ///   with the loser surfaced as a notice;
     /// - the meeting point is last-writer-wins and always surfaced, because a
@@ -262,7 +263,7 @@ enum SyncMerge {
         var merged = local
 
         merged.expenses = local.expenses.merged(with: remote.expenses)
-        merged.stamps = local.stamps.merged(with: remote.stamps)
+        merged.stamps = local.stamps.mergedKeepingArrivals(with: remote.stamps)
         merged.settlements = local.settlements.merged(with: remote.settlements)
         // No notice for either. A meeting point is surfaced because a silently
         // replaced one is how two people end up in different parts of a city;
@@ -344,7 +345,12 @@ enum TripShift {
 
     static func stamps(_ list: [Stamp], by days: Int) -> [Stamp] {
         guard days != 0 else { return list }
-        return list.map { var c = $0; c.earnedOn = $0.earnedOn.map { move($0, by: days) }; return c }
+        return list.map { stamp in
+            var c = stamp
+            c.earnedOn = stamp.earnedOn.map { move($0, by: days) }
+            c.skippedOn = stamp.skippedOn.map { move($0, by: days) }
+            return c
+        }
     }
 
     static func meetingPlaces(_ list: [MeetingPoint], by days: Int) -> [MeetingPoint] {

@@ -25,8 +25,15 @@ struct TrailView: View {
     /// pin could land on a city the dialog never named, under a sentence
     /// promising it can't be undone.
     @State private var arriving: Stamp?
+    /// The stop "we didn't go" is asking about, held for the same reason.
+    @State private var skipping: Stamp?
+    /// A skipped stamp somebody tapped.
+    @State private var revisiting: Stamp?
+    /// The next stop, being put on the map by hand.
+    @State private var placingStop: Stamp?
     @State private var composingMoment = false
     @State private var editingMoment: Moment?
+    @State private var readingMoment: Moment?
     @State private var deletedMoment: Moment?
     @State private var keptSpot: Moment?
     /// "Keep a moment here", tapped on the stamp screen. Held until the cover
@@ -112,7 +119,7 @@ struct TrailView: View {
                 HStack(alignment: .firstTextBaseline) {
                     Mono("Stamps earned", size: 10)
                     Spacer()
-                    Text("\(String(format: "%02d", store.earnedStamps.count)) / \(store.orderedStamps.count)")
+                    Text(stampTally)
                         .font(Typeface.mono(11))
                         .monospacedDigit()
                         .foregroundStyle(Palette.a700)
@@ -121,14 +128,33 @@ struct TrailView: View {
 
                 LazyVGrid(columns: columns, spacing: Space.s2) {
                     ForEach(store.orderedStamps) { stamp in
-                        StampBadge(stamp: stamp, isLatest: stamp.id == store.earnedStamps.last?.id)
+                        badge(stamp)
                     }
+                }
+                .confirmationDialog(revisiting.map { "You skipped \($0.city)" } ?? "",
+                                    isPresented: Binding(get: { revisiting != nil },
+                                                         set: { if !$0 { revisiting = nil } }),
+                                    titleVisibility: .visible, presenting: revisiting) { stamp in
+                    Button("We're standing in it") {
+                        store.location.requestOnce()
+                        arriving = stamp
+                    }
+                    if store.canPutBack(stamp) {
+                        Button("Put it back on the trail") { store.putBack(stamp) }
+                    }
+                    Button("Leave it", role: .cancel) {}
+                } message: { stamp in
+                    Text(store.canPutBack(stamp)
+                         ? "Its stamp can still be earned."
+                         : "Its stamp can still be earned, by standing in it.")
                 }
             }
 
-            SectionRule(top: Space.s3, bottom: Space.s2)
-
+            // The rule belongs to the panel: with no next stop it doubled the
+            // one the moments draw.
             if let next = store.nextStamp, !isReadOnly {
+                SectionRule(top: Space.s3, bottom: Space.s2)
+
                 Panel(border: Palette.accent) {
                     Mono("Next stop", size: 9.5, color: Palette.a700)
                     Text(next.city)
@@ -143,6 +169,15 @@ struct TrailView: View {
                         Mono(close ? "you look close · \(distance)" : distance,
                              size: 10, trackingRatio: 0.1, color: close ? Palette.a700 : Palette.n700)
                             .padding(.top, 3)
+                    } else if !next.hasLocation, canMark, store.country(ofWaypoint: next) != nil {
+                        // Where the distance would be, for a stop the city list
+                        // doesn't know.
+                        Button { placingStop = next } label: {
+                            Mono("not on the map yet · place it", size: 10, trackingRatio: 0.1, color: Palette.a700)
+                                .padding(.vertical, 8)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
                     Aside(text: arrivalPromise(at: next), size: 12.5)
                         .padding(.top, 2)
@@ -159,6 +194,26 @@ struct TrailView: View {
                         arriving = next
                     }
                     .padding(.top, Space.s3)
+
+                    // Quiet, under the one answer the panel is for.
+                    if store.canSkip(next) {
+                        Button { skipping = next } label: {
+                            Mono(store.skipVerb(next), size: 10, trackingRatio: 0.1, color: Palette.a700)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.bottom, -Space.s2)
+                    }
+                }
+                .confirmationDialog(skipping.map { "Skip \($0.city)?" } ?? "",
+                                    isPresented: Binding(get: { skipping != nil },
+                                                         set: { if !$0 { skipping = nil } }),
+                                    titleVisibility: .visible, presenting: skipping) { stamp in
+                    Button("Skip it") { skip(stamp) }
+                    Button("Not yet", role: .cancel) {}
+                } message: { stamp in
+                    Text(store.skipMessage(stamp))
                 }
                 .padding(.bottom, Space.s3)
             }
@@ -196,6 +251,15 @@ struct TrailView: View {
         .sheet(item: $editingMoment) { moment in
             MomentComposerView(editing: moment) { deletedMoment = $0 }
         }
+        .sheet(item: $readingMoment) { moment in
+            MomentReadView(moment: moment) { deletedMoment = $0 }
+        }
+        .fullScreenCover(item: $placingStop) { stamp in
+            PlaceStopView(name: stamp.city, country: store.country(ofWaypoint: stamp) ?? "",
+                          segmentID: store.segment(for: stamp)?.id) { spot in
+                store.updateWaypoint(stamp.id, placedAt: spot)
+            }
+        }
         .navigationDestination(item: $going) { destination in
             switch destination {
             case .map: TrailMapView()
@@ -224,6 +288,40 @@ struct TrailView: View {
         guard canMark, let next = store.nextStamp, next.id == asked.id, !next.earned else { return }
         store.location.requestOnce()
         arriving = next
+    }
+
+    /// "02 / 6", and the skipped ones said beside it, so six dashed or filled
+    /// rings and a gap still add up.
+    private var stampTally: String {
+        let skipped = store.skippedStamps.count
+        let earned = "\(String(format: "%02d", store.earnedStamps.count)) / \(store.orderedStamps.count)"
+        return skipped == 0 ? earned : "\(earned) · \(skipped) SKIPPED"
+    }
+
+    @ViewBuilder
+    private func badge(_ stamp: Stamp) -> some View {
+        let drawn = StampBadge(stamp: stamp, isLatest: stamp.id == store.earnedStamps.last?.id)
+        if stamp.skipped, canMark {
+            Button { revisiting = stamp } label: { drawn.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityHint("Asks whether you went after all")
+        } else {
+            drawn
+        }
+    }
+
+    /// The last stop left can open the letter sealed to the last stamp, which
+    /// the question said. Opened here, in front of somebody.
+    private func skip(_ stamp: Stamp) {
+        let opened = store.skip(stamp)
+        if store.lettersVisible, let letter = opened.first { readingLetter = letter }
+    }
+
+    /// A moment opens to read. One kept in a tap and never written up has
+    /// nothing to read, so it opens where it can be finished.
+    private func open(_ moment: Moment) {
+        if moment.isUnfinished, canMark { editingMoment = moment } else { readingMoment = moment }
+        store.learned(.moment)
     }
 
     /// One tap, no sheet: the time and wherever the phone last knew it was.
@@ -264,9 +362,14 @@ struct TrailView: View {
     /// trip is shaped like and these are what happened in between. The observer
     /// sees none of it: their phone holds no moments, and a heading over an
     /// empty list would be a reference to something that isn't theirs.
+    ///
+    /// Asked of the role, not of `isReadOnly`, which the shelf sets too: that
+    /// hid every moment of a finished trip. Read-only is no editing, not
+    /// nothing listed. A finished trip with none has no way to make one, so it
+    /// has no heading either.
     @ViewBuilder
     private var momentsSection: some View {
-        if !isReadOnly {
+        if !store.isObserver, canMark || !store.moments.isEmpty {
             SectionRule(top: Space.s4)
 
             HStack(alignment: .firstTextBaseline) {
@@ -301,24 +404,20 @@ struct TrailView: View {
             } else {
                 VStack(spacing: 0) {
                     ForEach(store.orderedMoments.prefix(Self.momentsShown)) { moment in
-                        Button {
-                            editingMoment = moment
-                            store.learned(.moment)
-                        } label: {
+                        Button { open(moment) } label: {
                             MomentRow(moment: moment)
                         }
                         .buttonStyle(.plain)
-                        .disabled(!canMark)
+                        .accessibilityHint("Opens it")
                         .modifier(MomentRowMenu(canEdit: canMark,
                                                 onEdit: { editingMoment = moment; store.learned(.moment) },
                                                 onDelete: { delete(moment); store.learned(.moment) }))
                     }
                 }
 
-                // Until it has been used once. Tapping a moment edits it: the
-                // line used to say "open", and there is no separate open.
+                // Until it has been used once.
                 if canMark, store.showsHint(.moment) {
-                    Aside(text: "Tap one to edit it; hold it to delete.", size: 11.5)
+                    Aside(text: "Tap one to read it; hold it to edit or delete.", size: 11.5)
                         .padding(.top, Space.s1)
                 }
 
@@ -446,13 +545,14 @@ enum TrailDestination: Hashable {
     case map, allMoments
 }
 
-/// A round seal — solid once earned, dashed while it's still ahead of them.
+/// A round seal — solid once earned, dashed while it's still ahead of them,
+/// and no ring at all round one they skipped.
 struct StampBadge: View {
     let stamp: Stamp
     var isLatest: Bool = false
 
     private var colour: Color {
-        guard stamp.earned else { return Palette.n500 }
+        guard stamp.earned else { return stamp.skipped ? Palette.n600 : Palette.n500 }
         return isLatest ? Palette.a800 : Palette.a700
     }
 
@@ -462,7 +562,7 @@ struct StampBadge: View {
             .background(Circle().fill(isLatest ? Palette.a100 : .clear))
             .overlay(
                 Circle().strokeBorder(
-                    stamp.earned ? Palette.accent : Palette.n400,
+                    stamp.skipped ? .clear : stamp.earned ? Palette.accent : Palette.n400,
                     style: StrokeStyle(lineWidth: 1, dash: stamp.earned ? [] : [3, 3])
                 )
             )
@@ -470,12 +570,18 @@ struct StampBadge: View {
                 VStack(spacing: 1) {
                     Text(stamp.code)
                         .font(Typeface.heading(15, .semibold).capped(at: 1.2))
+                        .strikethrough(stamp.skipped, color: colour)
                         .foregroundStyle(colour)
                     if stamp.earned, let earnedOn = stamp.earnedOn {
                         Text(earnedOn.stampDate)
                             .font(Typeface.mono(7.5).capped(at: 1.2))
                             .tracking(0.4)
                             .foregroundStyle(colour)
+                    } else if stamp.skipped {
+                        Text("SKIPPED")
+                            .font(Typeface.mono(7.5).capped(at: 1.2))
+                            .tracking(0.4)
+                            .foregroundStyle(Palette.n700)
                     }
                 }
                 .lineLimit(1)
@@ -486,7 +592,7 @@ struct StampBadge: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(stamp.earned
                             ? "\(stamp.city), stamped \(stamp.earnedOn?.dayMonth ?? "")"
-                            : "\(stamp.city), not yet")
+                            : stamp.skipped ? "\(stamp.city), skipped" : "\(stamp.city), not yet")
     }
 }
 
@@ -621,7 +727,9 @@ struct TrailMap: View {
     var planned: [CLLocationCoordinate2D] = []
 
     private var earned: [Stamp] { stamps.filter { $0.earned && $0.hasLocation } }
-    private var ahead: [Stamp] { stamps.filter { !$0.earned && $0.hasLocation } }
+    /// Never a skipped one: dashed means still ahead, and framing one would
+    /// hold the map open on a place they decided against.
+    private var ahead: [Stamp] { stamps.filter { $0.isAhead && $0.hasLocation } }
     private var located: [Moment] { moments.filter(\.hasLocation) }
 
     private var route: [CLLocationCoordinate2D] {
@@ -767,7 +875,8 @@ struct TrailMap: View {
         }
         var located = earned
         if let next = ahead.first { located.append(next) }
-        if located.count < 2 { located = stamps.filter(\.hasLocation) }
+        if located.count < 2 { located = earned + ahead }
+        if located.isEmpty { located = stamps.filter(\.hasLocation) }
         // Nothing on the trail knows where it is: frame where the plan goes.
         // This was a fixed box over Bangkok, the sample trip's first city,
         // on every trip. The trail draws a frame instead of a map when even

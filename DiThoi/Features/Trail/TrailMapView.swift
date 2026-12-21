@@ -16,7 +16,7 @@ struct TrailMapView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selection: TrailMark?
     @State private var recentre = 0
-    @State private var editing: Moment?
+    @State private var reading: Moment?
     @State private var deleted: Moment?
 
     /// Preselected by the debug route, so the card can be photographed.
@@ -71,8 +71,8 @@ struct TrailMapView: View {
         .background(Palette.bg.ignoresSafeArea())
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $editing) { moment in
-            MomentComposerView(editing: moment) { gone in
+        .sheet(item: $reading) { moment in
+            MomentReadView(moment: moment) { gone in
                 selection = nil
                 deleted = gone
             }
@@ -136,11 +136,10 @@ struct TrailMapView: View {
     private func momentCard(_ moment: Moment) -> some View {
         VStack(alignment: .leading, spacing: Space.s2) {
             MomentRow(moment: moment)
-            if canMark {
-                OutlineButton(title: "Open it", minHeight: 44, size: 14,
-                              fillsWidth: false, horizontalPadding: 18) {
-                    editing = moment
-                }
+            // On a finished trip too: it reads, and offers the edit itself.
+            OutlineButton(title: "Open it", minHeight: 44, size: 14,
+                          fillsWidth: false, horizontalPadding: 18) {
+                reading = moment
             }
         }
     }

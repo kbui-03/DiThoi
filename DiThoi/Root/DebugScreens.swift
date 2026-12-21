@@ -148,6 +148,14 @@ enum DebugScreen {
                    paragraphs: ["Thirty days. From here every one is a day closer."],
                    signature: "— me", sealedAt: written, secretCondition: true),
         ]
+        // `-lastLetter` seals one to the last stamp, for skipping the final stop.
+        if ProcessInfo.processInfo.arguments.contains("-lastLetter") {
+            store.letters.append(
+                Letter(number: 4, title: "For the last stamp", writtenOn: written,
+                       condition: .finalStamp, hint: "",
+                       paragraphs: ["That's all of them. Come home when you're ready."],
+                       signature: "— me", sealedAt: written))
+        }
         if wantsOpenLetter {
             store.open(letterNumber: 1, place: store.currentCity)
         }
@@ -260,6 +268,26 @@ enum DebugScreen {
         }
     }
 
+    /// `-skip CNX,HUE` says they didn't go, through the model's own act.
+    /// `-unplaced HUE` takes a stamp's position away, for the stop the city
+    /// list doesn't know.
+    @MainActor
+    static func applySkips(to store: TripStore) {
+        guard value(for: "-unplaced") != nil || value(for: "-skip") != nil else { return }
+        if wantsItinerary { seedWaypoints(into: store) }
+        for code in (value(for: "-unplaced") ?? "").split(separator: ",") {
+            store.stamps = store.stamps.map { stamp in
+                guard stamp.code == code else { return stamp }
+                var blank = stamp
+                (blank.latitude, blank.longitude) = (0, 0)
+                return blank
+            }
+        }
+        for code in (value(for: "-skip") ?? "").split(separator: ",") {
+            if let stamp = store.orderedStamps.first(where: { $0.code == code }) { store.skip(stamp) }
+        }
+    }
+
     /// Books for the shelf.
     ///
     /// Nothing seeds these either: the shelf only fills when a trip is closed,
@@ -351,6 +379,18 @@ enum DebugScreen {
         let when = Calendar.trip.date(byAdding: .hour, value: (day - 1) * 24 + 10, to: store.start) ?? store.now
         store.restoreMoment(Moment(capturedAt: when, dayNumber: day, city: store.cityStamp(forDay: day),
                                    note: note, latitude: 16.4637, longitude: 107.5909))
+    }
+
+    /// A photograph on a moment that has a line and a position, which none of
+    /// the seeded ones has: the whole of what the reading screen can draw.
+    @MainActor
+    static func photographAMoment(in store: TripStore) {
+        guard !store.moments.contains(where: { $0.photoID != nil && $0.hasLocation }),
+              var moment = store.orderedMoments.first(where: { !$0.isUnfinished && $0.hasLocation }),
+              let photo = PhotoStore.shared.save(seedPhotograph(day: 9, side: 1_200)) else { return }
+        moment.photoID = photo
+        moment.hasPhoto = true
+        store.updateMoment(moment)
     }
 
     /// Two moments with photographs on one night. Idempotent.
@@ -908,11 +948,16 @@ struct DebugScreenHost: View {
     }
 
     var body: some View {
-        screen.onAppear {
+        screen
+        // `-bottom` opens every scroll view at its end, for what sits below
+        // the fold: nothing here can swipe.
+        .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("-bottom") ? .bottom : nil)
+        .onAppear {
             DebugScreen.applyDay(to: store)
             DebugScreen.seedTripIfAsked(into: store)
             if ["moments", "momentslist", "trailmap", "nudge", "stamp", "stampletters", "printfile",
-                "replay", "ending", "entry", "editororphan", "placestamp"].contains(id) {
+                "replay", "ending", "entry", "editororphan", "placestamp",
+                "readmoment", "archivedtrail"].contains(id) {
                 if DebugScreen.wantsItinerary { DebugScreen.seedWaypoints(into: store) }
                 DebugScreen.seedMoments(into: store)
             }
@@ -943,12 +988,15 @@ struct DebugScreenHost: View {
                 DebugScreen.seedJournal(into: store)
                 DebugScreen.seedMeetingPlaces(into: store)
                 DebugScreen.seedOpenerMoment(into: store)
+                if id == "readmoment" { DebugScreen.photographAMoment(in: store) }
                 DebugScreen.seedWorstPages(into: store)
                 DebugScreen.earnWaypointsSoFar(in: store)
                 if id == "savedpostcard" {
                     DebugScreen.trimToAWeekOfPages(in: store)
                 }
             }
+            // After the journal, which makes the stamps on the book's routes.
+            DebugScreen.applySkips(to: store)
         }
     }
 
@@ -1009,7 +1057,7 @@ struct DebugScreenHost: View {
                 switch id {
                 case "countryedit": CountryEditorView(leg: leg)
                 case "renamestop": RenameStopView(segment: stop)
-                default: AddStopView(leg: leg, initialTitle: "Chiang Rai")
+                default: AddStopView(leg: leg, initialTitle: DebugScreen.value(for: "-title") ?? "Chiang Rai")
                 }
             } else {
                 ItineraryEditorView()
@@ -1076,6 +1124,26 @@ struct DebugScreenHost: View {
             // and AYU are seeded as earned) and location already granted —
             // the nudge never asks.
             MainTabs()
+        case "readmoment":
+            // A moment to read. `-seedJournal` gives one a photograph; without
+            // it the line stands on its own.
+            if let moment = store.orderedMoments.first(where: { $0.photoID != nil && $0.hasLocation })
+                ?? store.orderedMoments.first(where: { !$0.isUnfinished && $0.hasLocation }) {
+                MomentReadView(moment: moment)
+            } else {
+                NavigationStack { MomentsView() }
+            }
+        case "placestop":
+            PlaceStopView(name: "Tha Ton", country: "Thailand",
+                          segmentID: store.legs.first?.segments.last?.id) { _ in }
+        case "archivedtrail":
+            // A finished trip's trail, moments and all. Frozen from the seeded
+            // trip on screen, the way the shelf freezes it.
+            if store.moments.isEmpty {
+                NavigationStack { TrailView(embedsNavigation: false) }
+            } else {
+                ArchivedTrailPreview(snapshot: store.snapshot)
+            }
         case "trailmap":
             // The full-screen trail with the first stamp's card up, so the
             // card is photographed rather than the prompt every time.
@@ -1365,6 +1433,24 @@ struct DebugScreenHost: View {
         }
     }
 }
+/// `-screen archivedtrail`: a frozen trip's trail in a keyless store.
+private struct ArchivedTrailPreview: View {
+    @StateObject private var archived: TripStore
+
+    init(snapshot: TripSnapshot) {
+        var closed = snapshot
+        closed.closedOn = Date()
+        _archived = StateObject(wrappedValue: TripStore(storeKey: nil, snapshot: closed,
+                                                        ritual: SilentRitualScheduler()))
+    }
+
+    var body: some View {
+        NavigationStack { TrailView(embedsNavigation: false) }
+            .environmentObject(archived)
+            .environment(\.isReadOnly, true)
+    }
+}
+
 /// `-screen reader`: the reader on a given spread, holding the id it hands back.
 private struct ReaderRoute: View {
     @EnvironmentObject private var store: TripStore

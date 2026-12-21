@@ -528,7 +528,7 @@ struct ConditionPickerView: View {
         case .stamp(let code):
             return store.orderedStamps.first { $0.code == code }.map { "The \($0.city) stamp." }
         case .finalStamp:
-            return "Only once every stamp is earned. If they skip a city, this one never opens."
+            return "Once every stop they go to is stamped. One they skip doesn't count."
         case .nextOnline:
             return "The next time their phone finds signal, wherever they are."
         case .hidden:
