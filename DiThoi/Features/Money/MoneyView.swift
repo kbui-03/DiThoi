@@ -52,7 +52,8 @@ struct MoneyView: View {
                     .padding(.bottom, 4)
 
                 Aside(text: store.burnLine, size: 12.5)
-                RateStamp(size: 11.5, color: Palette.n600)
+                RateStamp(size: 11.5, color: Palette.n600,
+                          note: store.rateNote(for: store.spending, into: [store.homeCurrency]))
                     .padding(.bottom, Space.s3)
 
                 if store.hasBudget {
@@ -104,10 +105,15 @@ struct MoneyView: View {
                         Text(balanceHeadline)
                             .font(Typeface.heading(19, .semibold))
                             .foregroundStyle(Palette.text)
+                        // Whichever of them it waits on. The proposal used to
+                        // sit behind the button and say nothing out here.
+                        if !isReadOnly, let standing = store.settlementStanding {
+                            Aside(text: standing, size: 12)
+                        }
                     }
                     Spacer(minLength: 8)
-                    if store.balanceAmountHome >= 0.01, !isReadOnly {
-                        OutlineButton(title: "Settle", minHeight: 44, size: 14,
+                    if store.balanceAmountHome >= 0.01 || store.pendingSettlement != nil, canWrite {
+                        OutlineButton(title: store.settlementNeedsMyConfirmation ? "Answer" : "Settle", minHeight: 44, size: 14,
                                       fillsWidth: false, horizontalPadding: 16) {
                             settling = true
                         }

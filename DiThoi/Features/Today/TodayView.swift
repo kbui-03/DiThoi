@@ -10,6 +10,7 @@ struct TodayView: View {
     @State private var readingLetter: Letter?
     @State private var writingEntry = false
     @State private var pickingMeetingPoint = false
+    @State private var settling = false
     @State private var addingExpense = false
     @State private var going: Destination?
     @Environment(\.arrivalRequest) private var arrivalRequest
@@ -37,7 +38,7 @@ struct TodayView: View {
     /// One destination rather than two `navigationDestination(isPresented:)`
     /// modifiers on the same view: stacked, the later one can swallow the
     /// earlier and the push silently does nothing.
-    private enum Destination: Hashable { case itinerary, today, letters, book(spread: Int), tripHub }
+    private enum Destination: Hashable { case itinerary, today, letters, book(spread: Int), tripHub, ledger(day: Int) }
 
     var body: some View {
         NavigationStack {
@@ -67,6 +68,8 @@ struct TodayView: View {
                     BookPreviewView(startAt: spread)
                 case .tripHub:
                     TripHubView()
+                case .ledger(let day):
+                    LedgerView(day: day)
                 }
             }
             .sheet(item: $readingLetter) { letter in
@@ -84,6 +87,9 @@ struct TodayView: View {
             // One way to record money, reached from two places.
             .sheet(isPresented: $addingExpense) {
                 AddExpenseView()
+            }
+            .sheet(isPresented: $settling) {
+                SettleUpView()
             }
             .sheet(item: $remembering) { opening in
                 MemoryBookView(opening: opening)
@@ -127,6 +133,8 @@ struct TodayView: View {
             .padding(.bottom, Space.s3)
 
         SectionRule(top: 0)
+
+        settlementAsk
 
         Button { going = .itinerary } label: {
             Panel(border: Palette.accent) {
@@ -234,6 +242,8 @@ struct TodayView: View {
         }
 
         SectionRule(top: 0)
+
+        settlementAsk
 
         if store.isOverButOpen {
             homeAgain
@@ -560,6 +570,35 @@ struct TodayView: View {
         .padding(.bottom, Space.s3)
     }
 
+    /// The other one has proposed settling up and can do nothing more until
+    /// this phone answers. Above the day, before and after the trip as well:
+    /// the tab is as likely to be squared once they're home.
+    @ViewBuilder
+    private var settlementAsk: some View {
+        if canAdd, let ask = store.settlementAsk {
+            Button { settling = true } label: {
+                Panel(border: Palette.accent) {
+                    Mono("Waiting on you", size: 9.5, color: Palette.a700)
+                    Text(ask)
+                        .font(Typeface.heading(19, .semibold))
+                        .foregroundStyle(Palette.text)
+                        .multilineTextAlignment(.leading)
+                        .padding(.top, 5)
+                    Text("Nothing clears until you agree.")
+                        .font(Typeface.body(12.5))
+                        .foregroundStyle(Palette.n700)
+                        .padding(.top, 5)
+                    Mono("Answer", size: 10, trackingRatio: 0.1, color: Palette.a700)
+                        .padding(.top, 11)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens settling up")
+            .padding(.bottom, Space.s3)
+        }
+    }
+
     private var homeAgainKicker: String {
         guard case .after(let days) = store.phase else { return "Home again" }
         return days <= 1 ? "Home again" : "Home \(days) days"
@@ -652,7 +691,22 @@ struct TodayView: View {
                     } else {
                         spentColumn
                     }
-                    RateStamp(size: 10.5, color: Palette.n600)
+                    RateStamp(size: 10.5, color: Palette.n600,
+                              note: store.rateNote(for: spentTodayLines,
+                                                   into: [store.localCurrency, store.homeCurrency]))
+                    // The figure adds; this reads what is in it. Only once
+                    // there is something, and outside the button above for
+                    // `RateStamp`'s reason.
+                    if !spentTodayLines.isEmpty {
+                        Button { going = .ledger(day: store.dayNumber) } label: {
+                            Mono("see today", size: 10, trackingRatio: 0.1, color: Palette.a700)
+                                .padding(.vertical, 10)
+                                .padding(.trailing, Space.s3)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens today's lines in the ledger")
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -696,6 +750,8 @@ struct TodayView: View {
         }
         .fixedSize(horizontal: false, vertical: true)
     }
+
+    private var spentTodayLines: [Expense] { store.expenses(onDay: store.dayNumber) }
 
     /// The ledger's gate plus the store's own: the observer sets no meeting
     /// point. `setMeetingPoint` refuses all three anyway; this is the courtesy.

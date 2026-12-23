@@ -157,7 +157,7 @@ struct DayDetailView: View {
                         .monospacedDigit()
                         .foregroundStyle(Palette.a700)
                 }
-                RateStamp(size: 11)
+                RateStamp(size: 11, note: store.rateNote(for: store.expenses(onDay: day), into: [store.homeCurrency]))
             }
             .padding(.top, Space.s4)
         }

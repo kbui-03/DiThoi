@@ -193,6 +193,10 @@ struct SettlementProposal: Identifiable, Codable, Hashable {
     /// missing non-optional key — and so the history can say which it was.
     var confirmedInPerson: Bool?
     var cancelledAt: Date?
+    /// The rate `amountPaid` was worked out at, which the transfer takes. Both
+    /// phones then write the same line, and it is worth exactly `amountHome`.
+    /// Optional for `confirmedInPerson`'s reason.
+    var rate: LineRate?
     var updatedAt: Date = .distantPast
     var deletedAt: Date?
 
@@ -227,7 +231,12 @@ enum SyncMerge {
     /// - the meeting point is last-writer-wins and always surfaced, because a
     ///   silently-replaced meeting point is how two people end up in different
     ///   parts of a city.
-    static func merge(local: SyncPayload, remote: SyncPayload, as role: Traveller)
+    ///
+    /// - Parameter isObserver: whose phone this is. The observer's `role` is
+    ///   the letter box's address, a traveller's slot that isn't theirs, so
+    ///   without this they would be told a settlement was waiting on them.
+    static func merge(local: SyncPayload, remote: SyncPayload, as role: Traveller,
+                      isObserver: Bool = false)
         -> (payload: SyncPayload, notices: [SyncNotice]) {
 
         // Two trips are two trips. Merging a payload from a different one would
@@ -263,7 +272,7 @@ enum SyncMerge {
         var notices: [SyncNotice] = []
         var merged = local
 
-        merged.expenses = local.expenses.merged(with: remote.expenses)
+        merged.expenses = local.expenses.mergedKeepingRates(with: remote.expenses)
         merged.stamps = local.stamps.mergedKeepingArrivals(with: remote.stamps)
         merged.settlements = local.settlements.merged(with: remote.settlements)
         // No notice for either. A meeting point is surfaced because a silently
@@ -281,6 +290,11 @@ enum SyncMerge {
         // a key is plumbing, not something either of them chose.
         merged.letterKeys = local.letterKeys.merged(with: remote.letterKeys)
         let theirName = merged.names[role.other]
+
+        if !isObserver {
+            notices += settlementNotices(before: local.settlements, after: merged.settlements,
+                                         theirName: theirName, role: role)
+        }
 
         if remoteWinsSettings {
             merged.settings = remote.settings
@@ -317,6 +331,28 @@ enum SyncMerge {
         }
 
         return (merged, notices)
+    }
+
+    /// What the other phone did about settling up: asked, agreed or called it
+    /// off. Settling takes both of them, and nothing told the second one they
+    /// were being waited for.
+    ///
+    /// Compared with what this phone had, so each is said once: the next round
+    /// starts from the merged copy.
+    static func settlementNotices(before: [SettlementProposal], after: [SettlementProposal],
+                                  theirName: String, role: Traveller) -> [SyncNotice] {
+        let known = Dictionary(before.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return after.live.sorted { $0.proposedAt < $1.proposedAt }.compactMap { proposal in
+            let money = proposal.paidIn.format(proposal.amountPaid)
+            guard let was = known[proposal.id] else {
+                guard proposal.isPending, proposal.awaiting == role else { return nil }
+                return SyncNotice(text: "\(theirName) wants to settle \(money). It clears when you agree, on Money.")
+            }
+            guard was.isPending else { return nil }
+            if proposal.isConfirmed { return SyncNotice(text: "\(theirName) agreed. \(money) is settled.") }
+            if proposal.isCancelled { return SyncNotice(text: "\(theirName) called off settling \(money).") }
+            return nil
+        }
     }
 }
 

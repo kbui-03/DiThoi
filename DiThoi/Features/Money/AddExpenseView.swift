@@ -178,7 +178,7 @@ struct AddExpenseView: View {
                         }
                     }
 
-                    if let comparison = store.budgetComparison(forHome: store.inHome(amount, from: currency)) {
+                    if let comparison = store.budgetComparison(forHome: homeAmount) {
                         Panel(border: Palette.a300, fill: Palette.a100) {
                             Mono("Is this cheap?", size: 9.5, color: Palette.a700)
                             Text(comparison)
@@ -290,11 +290,20 @@ struct AddExpenseView: View {
                 .padding(.top, Space.s2)
                 .padding(.bottom, Space.s1)
 
-            Aside(text: "≈ \(store.homeText(store.inHome(amount, from: currency)))", size: 12.5)
-            RateStamp(size: 12.5)
+            Aside(text: "≈ \(store.homeText(homeAmount))", size: 12.5)
+            RateStamp(size: 12.5, note: keptRateNote)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Amount \(currency.format(amount))")
+    }
+
+    /// What it comes to at home: at the line's own rate when an edit will keep
+    /// it, so the figure here is the one the ledger goes on showing.
+    private var homeAmount: Double { store.inHome(amount, from: currency, editing: editing) }
+
+    private var keptRateNote: String? {
+        guard currency != store.homeCurrency, let rate = editing?.rate, rate.knows(currency) else { return nil }
+        return "at its own rate, from \(rate.asOf.text("d MMM"))"
     }
 
     /// The likely ones as chips, every other behind "another…" — the setup

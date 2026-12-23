@@ -638,18 +638,24 @@ struct SectionRule: View {
 
 /// The disclaimer that rides along with every converted figure: how old the
 /// rate behind it is. Tapping it asks for a fresh one.
+///
+/// A figure made of ledger lines passes `note` (`store.rateNote(for:into:)`):
+/// each line keeps its own rate, so today's age is only part of the answer.
 struct RateStamp: View {
     @EnvironmentObject private var store: TripStore
     var size: CGFloat = 12.5
     var color: Color = Palette.n700
     var prefix: String?
+    var note: String?
+
+    private var words: String { note ?? store.rates.disclaimer }
 
     var body: some View {
         Button {
             Task { await store.rates.refresh() }
         } label: {
             HStack(spacing: 5) {
-                Aside(text: [prefix, store.rates.disclaimer].compactMap { $0 }.joined(separator: " · "),
+                Aside(text: [prefix, words].compactMap { $0 }.joined(separator: " · "),
                       size: size, color: color)
                 if store.rates.isRefreshing {
                     ProgressView()
@@ -660,7 +666,7 @@ struct RateStamp: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Exchange rates: \(store.rates.disclaimer). Tap to check for new ones.")
+        .accessibilityLabel("Exchange rates: \(words). Tap to check for new ones.")
     }
 }
 

@@ -8,7 +8,10 @@ import SwiftUI
 struct LedgerView: View {
     @EnvironmentObject private var store: TripStore
     @Environment(\.isReadOnly) private var isReadOnly
-    @State private var filter: Filter = .all
+    @State private var filter: Filter
+    /// The day this was opened at, from Today's "see today". Its chip stays
+    /// after another is chosen, so there is a way back to it.
+    private let openedDay: Int?
     @State private var editingExpense: Expense?
     @State private var undoable: Expense?
     @State private var undoTimer: Task<Void, Never>?
@@ -20,6 +23,12 @@ struct LedgerView: View {
         case all
         case country(String)
         case settlements
+        case day(Int)
+    }
+
+    init(day: Int? = nil) {
+        openedDay = day
+        _filter = State(initialValue: day.map(Filter.day) ?? .all)
     }
 
     var body: some View {
@@ -68,7 +77,7 @@ struct LedgerView: View {
                     }
                     .padding(.top, Space.s6)
 
-                    Aside(text: "Every line, with \(store.homeCurrency.name.lowercased())s worked out at today's rates. The file is deleted from this phone once it's been shared.",
+                    Aside(text: "Every line, and what it came to in \(store.homeCurrency.name.lowercased())s at the rate saved with it. The file is deleted from this phone once it's been shared.",
                           size: 11.5)
                         .padding(.top, Space.s2)
                 }
@@ -124,9 +133,14 @@ struct LedgerView: View {
             store.ledger.contains { store.country(of: $0) == name }
         }
         let hasSettlements = store.ledger.contains { $0.kind == .transfer }
-        if !countries.isEmpty || hasSettlements {
+        if !countries.isEmpty || hasSettlements || openedDay != nil {
             FlowRow(spacing: Space.s2) {
                 Chip(text: "All", selected: filter == .all) { filter = .all }
+                if let openedDay {
+                    Chip(text: store.expenseDayLabel(openedDay), selected: filter == .day(openedDay)) {
+                        filter = .day(openedDay)
+                    }
+                }
                 ForEach(countries, id: \.self) { name in
                     Chip(text: name, selected: filter == .country(name)) { filter = .country(name) }
                 }
@@ -144,6 +158,7 @@ struct LedgerView: View {
                 case .all: true
                 case .country(let name): store.country(of: line) == name
                 case .settlements: line.kind == .transfer
+                case .day(let day): group.day == day
                 }
             }
             return lines.isEmpty ? nil : (group.day, lines)

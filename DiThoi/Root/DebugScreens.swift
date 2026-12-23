@@ -196,6 +196,20 @@ enum DebugScreen {
         }
     }
 
+    /// `-seedSettlement` has the other traveller ask to settle up, which
+    /// otherwise takes a second phone. `-seedSettlementMine` is the same asked
+    /// from this one.
+    @MainActor
+    static func seedSettlement(into store: TripStore) {
+        let arguments = ProcessInfo.processInfo.arguments
+        let mine = arguments.contains("-seedSettlementMine")
+        guard mine || arguments.contains("-seedSettlement"), store.pendingSettlement == nil else { return }
+        let holder = store.role
+        if !mine { store.role = holder.other }
+        store.proposeSettlement(note: "Settled in cash", in: store.localCurrency)
+        store.role = holder
+    }
+
     /// `-day 25` puts the trip on that day, by moving the departure date.
     ///
     /// Several screens are only wrong in one country — the emergency card most
@@ -989,6 +1003,7 @@ struct DebugScreenHost: View {
             }
             if DebugScreen.wantsSpending { DebugScreen.seedSpending(into: store) }
             if DebugScreen.wantsLayover { DebugScreen.seedLayover(into: store) }
+            DebugScreen.seedSettlement(into: store)
             if DebugScreen.wantsLetters { DebugScreen.seedLetters(into: store) }
             if DebugScreen.wantsNoBudget { store.budget = 0 }
             if DebugScreen.wantsPreTrip { DebugScreen.seedPreTrip(into: store) }
@@ -1197,6 +1212,10 @@ struct DebugScreenHost: View {
             // Every line, past the six Money lists. Empty without
             // `-seedSpending`, which is the other half of it.
             NavigationStack { LedgerView() }
+        case "ledgertoday":
+            // The same, as Today's "see today" opens it. The id is because
+            // the view keeps the day it was made with, and `-day` lands after.
+            NavigationStack { LedgerView(day: store.dayNumber).id(store.dayNumber) }
         case "settle":
             SettleUpView()
         case "entry":

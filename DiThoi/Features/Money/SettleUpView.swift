@@ -75,7 +75,9 @@ struct SettleUpView: View {
 
                     Rule(color: Palette.text)
 
-                    RateStamp(size: 11.5, prefix: "netted at today's rates")
+                    // The net is each line at its own rate. What changes hands
+                    // tonight is worked out at today's, so it keeps its age.
+                    RateStamp(size: 11.5, prefix: store.settleRatePrefix)
                         .padding(.top, Space.s2)
 
                     if let pending {

@@ -69,7 +69,7 @@ extension TripStore {
         if !spent.isEmpty {
             facts.currency = currency
             facts.spent = spent.reduce(0) {
-                $0 + rates.snapshot.convert($1.amount, from: $1.currency, to: currency)
+                $0 + rates.snapshot.convert($1, to: currency)
             }
             facts.converted = spent.contains { $0.currency != currency }
         }
