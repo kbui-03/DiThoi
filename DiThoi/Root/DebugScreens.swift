@@ -509,7 +509,8 @@ enum DebugScreen {
     @MainActor
     static func seedPinnedMeetingPoint(into store: TripStore) {
         guard !store.meeting.hasLocation else { return }
-        store.setMeetingPoint(MeetingPoint(place: "Wat Phra Singh", detail: "north gate, by the ticket booth",
+        store.setMeetingPoint(MeetingPoint(place: "Wat Phra Singh",
+                                           detail: value(for: "-meetingDetail") ?? "north gate, by the ticket booth",
                                            localScript: "วัดพระสิงห์ ประตูทางเหนือ", setAt: store.now,
                                            latitude: 18.7887, longitude: 98.9817))
     }
@@ -1200,7 +1201,16 @@ struct DebugScreenHost: View {
         case "archivedmoney":
             // The ledger as the shelf opens it. With no seeds it is the empty
             // one on a closed trip, whose sentences are in the past tense.
-            ArchivedTrailPreview(snapshot: store.snapshot, showsMoney: true)
+            ArchivedTrailPreview(snapshot: store.snapshot, tab: .money)
+        case "archivedpapers":
+            // Papers over a closed trip, which no screen offers: what shows
+            // that the separated panel goes with the trip. Frozen once the
+            // seeds are in, or it is a blank trip that was closed.
+            if DebugScreen.wantsItinerary, store.legs.isEmpty {
+                Color.clear
+            } else {
+                ArchivedTrailPreview(snapshot: store.snapshot, tab: .papers)
+            }
         case "trailmap":
             // The full-screen trail with the first stamp's card up, so the
             // card is photographed rather than the prompt every time.
@@ -1338,6 +1348,16 @@ struct DebugScreenHost: View {
                 // The honest branch: a leg the app can't speak for has no card,
                 // and Papers draws no row. Worth being able to photograph.
                 NavigationStack { PapersView(showingSeparated: .constant(false)) }
+            }
+        case "nextcountry":
+            // The next country's card, read before the border. Needs
+            // `-seedItinerary` and a `-day` in a country's last two.
+            if let next = store.nextCountryCard {
+                NavigationStack {
+                    CountryCardView(facts: next.facts, arrivingOn: store.date(forDay: next.day))
+                }
+            } else {
+                PapersView(showingSeparated: .constant(false))
             }
         case "sharing":
             NavigationStack { SharingSettingsView() }
@@ -1500,14 +1520,14 @@ struct DebugScreenHost: View {
         }
     }
 }
-/// `-screen archivedtrail` and `archivedmoney`: a frozen trip's trail, or its
-/// ledger, in a keyless store.
+/// `-screen archivedtrail`, `archivedmoney` and `archivedpapers`: one tab of a
+/// frozen trip, in a keyless store.
 private struct ArchivedTrailPreview: View {
     @StateObject private var archived: TripStore
-    private let showsMoney: Bool
+    private let tab: Tab
 
-    init(snapshot: TripSnapshot, showsMoney: Bool = false) {
-        self.showsMoney = showsMoney
+    init(snapshot: TripSnapshot, tab: Tab = .trail) {
+        self.tab = tab
         var closed = snapshot
         closed.closedOn = Date()
         _archived = StateObject(wrappedValue: TripStore(storeKey: nil, snapshot: closed,
@@ -1515,8 +1535,12 @@ private struct ArchivedTrailPreview: View {
     }
 
     var body: some View {
-        NavigationStack {
-            if showsMoney { MoneyView(embedsNavigation: false) } else { TrailView(embedsNavigation: false) }
+        Group {
+            switch tab {
+            case .money: NavigationStack { MoneyView(embedsNavigation: false) }
+            case .papers: PapersView(showingSeparated: .constant(false))
+            default: NavigationStack { TrailView(embedsNavigation: false) }
+            }
         }
             .environmentObject(archived)
             .environment(\.isReadOnly, true)

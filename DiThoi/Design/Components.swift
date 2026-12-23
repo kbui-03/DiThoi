@@ -294,6 +294,9 @@ struct CallNumber: Identifiable {
 /// width, and nothing wraps.
 struct CallTileRow: View {
     let numbers: [CallNumber]
+    /// Off for a country they aren't in yet: the numbers are there to read,
+    /// and a tap would ring the wrong country's emergency line.
+    var dials = true
     var labelColor: Color = Palette.n700
     var numberColor: Color = Palette.text
     var border: Color = Palette.divider
@@ -307,7 +310,7 @@ struct CallTileRow: View {
 
         layout {
             ForEach(numbers) { number in
-                CallTile(label: number.label, number: number.number,
+                CallTile(label: number.label, number: number.number, dials: dials,
                          labelColor: labelColor, numberColor: numberColor, border: border)
             }
         }
@@ -317,12 +320,13 @@ struct CallTileRow: View {
 struct CallTile: View {
     let label: String
     let number: String
+    var dials = true
     var labelColor: Color = Palette.n700
     var numberColor: Color = Palette.text
     var border: Color = Palette.divider
 
     var body: some View {
-        if let url = CountryFacts.dialURL(number) {
+        if dials, let url = CountryFacts.dialURL(number) {
             Link(destination: url) { face }
                 .accessibilityLabel("Call \(label)")
         } else {

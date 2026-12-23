@@ -745,6 +745,24 @@ struct Verify {
                                                localScript: "", setAt: blank.now))
             check("with no spot it names the place, never a blank line",
                   blank.separatedHeadline == "Go to\nThe bridge", blank.separatedHeadline)
+
+            // "Go to the Second floor": the keyboard capitalises, and the
+            // article was put in front of whatever came back.
+            for (typed, reads) in [("Second floor", "Go to\nSecond floor"),
+                                   ("Đông gate, inside", "Go to\nĐông gate"),
+                                   ("the north end", "Go to the\nnorth end"),
+                                   ("The north end", "Go to the\nnorth end"),
+                                   ("The Second floor", "Go to\nSecond floor"),
+                                   ("theatre steps", "Go to the\ntheatre steps"),
+                                   ("2nd floor", "Go to the\n2nd floor"),
+                                   ("By the ticket windows", "Go to\nThe bridge"),
+                                   ("under the clock", "Go to\nThe bridge"),
+                                   ("information desk", "Go to the\ninformation desk")] {
+                blank.setMeetingPoint(MeetingPoint(place: "The bridge", detail: typed,
+                                                   localScript: "", setAt: blank.now))
+                check("\"\(typed)\" reads as a sentence on Separated",
+                      blank.separatedHeadline == reads, blank.separatedHeadline)
+            }
         }
 
         print("— where they have met before —")
@@ -4981,6 +4999,87 @@ struct Verify {
             check("a pin arriving mid-separation starts it", blank.location.isTracking)
             blank.endSeparated()
             check("and finding each other stops it", !blank.location.isTracking)
+
+            // A closed trip has nobody out there to find. The buttons asked
+            // only whether there was somewhere to go. Both reasons to offer it
+            // are here, a point and a country, so neither can answer for it.
+            let finished = TripStore(storeKey: nil, snapshot: CheckTrip.snapshot(),
+                                     clock: { CheckTrip.date(day: 12, hour: 20, minute: 0,
+                                                             start: CheckTrip.snapshot().start) },
+                                     ritual: SilentRitualScheduler(),
+                                     library: TripLibrary(key: "dithoi.library.checks-separated-closed"))
+            check("the open trip offers Separated",
+                  finished.canStartSeparated && finished.hasCurrentMeetingPoint)
+            finished.closeTrip()
+            check("the closed one doesn't, with a point and a country both on file",
+                  !finished.canStartSeparated && finished.hasCurrentMeetingPoint
+                      && CountryFacts.lookup(finished.currentCountry) != nil)
+            finished.startSeparated()
+            check("and starting it anyway changes nothing",
+                  !finished.isSeparated && !finished.location.isTracking)
+        }
+
+        print("— the next country's card, before the border —")
+        do {
+            // Thailand is days 1–20, Vietnam 21–46, South Korea 47–60.
+            let fixture = CheckTrip.snapshot()
+            func on(_ day: Int, _ snapshot: TripSnapshot? = nil) -> TripStore {
+                TripStore(storeKey: nil, snapshot: snapshot ?? fixture,
+                          clock: { CheckTrip.date(day: day, hour: 12, minute: 0, start: fixture.start) },
+                          ritual: SilentRitualScheduler(),
+                          library: TripLibrary(key: "dithoi.library.checks-next-country"))
+            }
+            func reads(_ store: TripStore) -> String {
+                store.nextCountryCard.map { "\($0.facts.country), day \($0.day), in \($0.days)" } ?? "nil"
+            }
+            check("three days out there is only the country they're in",
+                  reads(on(18)) == "nil", reads(on(18)))
+            check("two days out the next one is there too",
+                  reads(on(19)) == "Vietnam, day 21, in 2", reads(on(19)))
+            check("and on the last day", reads(on(20)) == "Vietnam, day 21, in 1", reads(on(20)))
+            check("while the current one stays the current one",
+                  on(20).currentCountry == "Thailand", on(20).currentCountry)
+            check("once they've crossed, it is simply where they are",
+                  reads(on(21)) == "nil" && on(21).currentCountry == "Vietnam", reads(on(21)))
+            check("the last country has nothing after it",
+                  reads(on(59)) == "nil" && reads(on(60)) == "nil" && reads(on(61)) == "nil", reads(on(60)))
+
+            // Before departure `dayNumber` is pinned to 1, so a short first
+            // country would announce the second one from the sofa.
+            var short = fixture
+            short.itinerary.legs[0].segments = [Segment(title: "Bangkok", startDay: 1, endDay: 3)]
+            short.itinerary.legs[1].segments = [Segment(title: "Hanoi", startDay: 3, endDay: 47)]
+            check("on day 1 of a two-night country the next one shows",
+                  reads(on(1, short)) == "Vietnam, day 3, in 2", reads(on(1, short)))
+            check("but not before they've left", reads(on(-4, short)) == "nil", reads(on(-4, short)))
+
+            var unknown = fixture
+            unknown.itinerary.legs[1].country = "Wakanda"
+            check("a country the app can't speak for draws nothing",
+                  reads(on(20, unknown)) == "nil", reads(on(20, unknown)))
+            var same = fixture
+            same.itinerary.legs[1].country = " thailand"
+            check("nor does more of the same country, however it's typed",
+                  reads(on(20, same)) == "nil", reads(on(20, same)))
+
+            let closed = on(20)
+            closed.closeTrip()
+            check("nor a border on a closed trip", reads(closed) == "nil", reads(closed))
+
+            // Today's "Thailand is done" links to where they are now.
+            let thailand = fixture.itinerary.legs[0]
+            check("a finished country hands over to the one they're in",
+                  on(21).arrivedCountryCard(after: thailand)?.country == "Vietnam")
+            check("not to itself", on(20).arrivedCountryCard(after: thailand) == nil)
+            check("nor to one the app can't speak for",
+                  on(21, unknown).arrivedCountryCard(after: thailand) == nil)
+
+            check("a card says what is on it",
+                  CountryFacts.lookup("Vietnam")?.cardContents == "Emergency numbers · two sentences · plugs",
+                  CountryFacts.lookup("Vietnam")?.cardContents ?? "nil")
+            check("and doesn't promise phrases it hasn't got",
+                  CountryFacts.lookup("Sri Lanka")?.cardContents == "Emergency numbers · plugs",
+                  CountryFacts.lookup("Sri Lanka")?.cardContents ?? "nil")
         }
 
         print("— the meeting point goes stale —")

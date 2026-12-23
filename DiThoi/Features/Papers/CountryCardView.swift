@@ -18,6 +18,9 @@ struct CountryCardView: View {
     /// the same lookup to decide whether to draw a row at all — and a row that
     /// opens an empty card is the failure this whole file exists to avoid.
     let facts: CountryFacts
+    /// The day they cross into it, for a card read ahead of the border. Nil
+    /// for the country they are standing in.
+    var arrivingOn: Date?
 
     var body: some View {
         Screen(context: .syncState) {
@@ -63,9 +66,13 @@ struct CountryCardView: View {
 
             CallTileRow(numbers: facts.emergency.map {
                 CallNumber(label: $0.label, number: $0.number)
-            })
+            }, dials: arrivingOn == nil)
 
-            Aside(text: "Tap one to dial it.", size: 11.5)
+            // Said here and not only at the foot of the card: these are the
+            // wrong numbers until they've crossed.
+            Aside(text: arrivingOn.map { "For when you're there, from \($0.text("EEEE")). Until then, use the card for where you are." }
+                      ?? "Tap one to dial it.",
+                  size: 11.5)
                 .padding(.top, Space.s2)
         }
     }
@@ -132,6 +139,38 @@ struct CountryCardView: View {
     /// obviously the wrong card. `currentCountry` is derived from the itinerary
     /// segment covering today, and it moves when they do.
     private var closingLine: String {
-        "This is where the itinerary has you today. It changes with the leg, not with the phone."
+        if let arrivingOn {
+            return "The itinerary has you here from \(arrivingOn.text("EEEE d MMMM")). It changes with the plan, not with the phone."
+        }
+        return "This is where the itinerary has you today. It changes with the leg, not with the phone."
+    }
+}
+
+/// The row that opens a country card: on Papers, for here and for the country
+/// after the next border, and under Today's "Vietnam is done".
+struct CountryCardRow: View {
+    let facts: CountryFacts
+    /// "Tomorrow", for a country they aren't in yet.
+    var when: String?
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(facts.country)
+                    .font(Typeface.heading(17, .semibold))
+                    .foregroundStyle(Palette.text)
+                    .multilineTextAlignment(.leading)
+                Aside(text: subtitle, size: 11.5, color: Palette.n600)
+            }
+            Spacer(minLength: Space.s2)
+            Mono("country", size: 10, trackingRatio: 0.08, color: Palette.a700)
+        }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+    }
+
+    private var subtitle: String {
+        guard let when else { return facts.cardContents }
+        return "\(when) · \(facts.cardContents.prefix(1).lowercased() + facts.cardContents.dropFirst())"
     }
 }

@@ -18,10 +18,13 @@ struct PapersView: View {
     @State private var editingDocument: TravelDocument?
     @State private var deletingDocument: TravelDocument?
 
+    @State private var pickingMeetingPoint = false
+
     /// The flag is the courtesy and `isLive` is the state: closing a trip empties
     /// the papers and leaves the app where it was, so an edit offered on an
-    /// emptied document is a control over nothing.
-    private var canEditDocuments: Bool { !isReadOnly && store.isLive }
+    /// emptied document is a control over nothing. The separated panel asks the
+    /// same question.
+    private var canEdit: Bool { !isReadOnly && store.isLive }
 
     /// "The gate by the bridge. Agreed at 19:40." — with each half dropped when
     /// there is nothing to say, and nil when there is nothing at all.
@@ -52,10 +55,98 @@ struct PapersView: View {
     /// Under "Nothing agreed": with a point from another stop, which one it
     /// was, so nobody wonders where it went — but never as the point.
     private var notAgreedLine: String {
-        let ask = "Pick somewhere you can both walk to on Today, and it shows up here for whoever is holding the phone."
+        let ask = "Pick somewhere you can both walk to, and it shows up here for whoever is holding the phone."
         guard case .elsewhere(let was, _) = store.meetingStanding else { return ask }
         let when = store.meetingAgreedWhen(withOn: true).map { ", \($0)" } ?? ""
         return "The last one was \(store.meeting.place), in \(was)\(when). \(ask)"
+    }
+
+    /// The meeting point, and "We got separated" under it.
+    ///
+    /// The place is the way to change it. This was an accent-bordered panel
+    /// that looked like a button and did nothing, with the only way to move
+    /// the point two tabs away on Today. "We got separated" is its sibling
+    /// rather than inside it: a button in a button swallows one of the taps.
+    private var separatedPanel: some View {
+        Panel(border: Palette.accent) {
+            Button { pickingMeetingPoint = true } label: {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Mono("If you're separated today", size: 9.5, color: Palette.a700)
+                        Spacer(minLength: Space.s2)
+                        Mono(store.hasCurrentMeetingPoint ? "change" : "pick one",
+                             size: 9.5, trackingRatio: 0.08, color: Palette.a700)
+                    }
+                    meetingPlace
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the meeting point")
+
+            // Offered for the emergency numbers and the two phrases too, which
+            // are no less use on a night nobody agreed anywhere. Where the app
+            // knows neither a place nor the country, the screen would be a
+            // headline over nothing, so it isn't offered.
+            if store.canStartSeparated {
+                OutlineButton(title: "We got separated", minHeight: 46, size: 15) {
+                    store.startSeparated()
+                    showingSeparated = true
+                }
+                .padding(.top, Space.s3)
+            }
+        }
+    }
+
+    /// Nothing here is drawn about a point nobody has agreed.
+    ///
+    /// This card used to draw all of it unconditionally, so a blank trip got
+    /// an empty headline and ". Agreed at 00:53." — a bare full stop where the
+    /// place should be, and `.distantPast` rendered as a time somebody chose.
+    /// Both halves of the same mistake: copy built from a value that exists
+    /// without being an answer.
+    @ViewBuilder
+    private var meetingPlace: some View {
+        if store.hasCurrentMeetingPoint {
+            Text(store.meeting.place)
+                .font(Typeface.heading(20, .semibold))
+                .foregroundStyle(Palette.text)
+                .multilineTextAlignment(.leading)
+                .padding(.top, 5)
+            // No phone number here: the app is never given one, and a number
+            // it was never told is not a fact it can state. The half a driver
+            // can read, when there is one. Drawn here as well as on Separated
+            // because this is the tab that gets handed to a stranger, and it
+            // is the only line on it they have a chance of acting on. Nothing
+            // is drawn when the place has no script — the app can't write one.
+            if !store.meeting.localScript.isEmpty {
+                Text(store.meeting.localScript)
+                    .font(Typeface.heading(16, .semibold))
+                    .foregroundStyle(Palette.a700)
+                    .multilineTextAlignment(.leading)
+                    .padding(.top, 5)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let line = agreedLine {
+                Text(line)
+                    .font(Typeface.body(12))
+                    .foregroundStyle(Palette.n700)
+                    .multilineTextAlignment(.leading)
+                    .lineSpacing(4)
+                    .padding(.top, 5)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } else {
+            Text(store.meeting.isSet ? "Nothing agreed in \(store.meetingHere) yet" : "Nothing agreed yet")
+                .font(Typeface.heading(20, .semibold))
+                .foregroundStyle(Palette.text)
+                .multilineTextAlignment(.leading)
+                .padding(.top, 5)
+            Aside(text: notAgreedLine, size: 12)
+                .multilineTextAlignment(.leading)
+                .padding(.top, 5)
+        }
     }
 
     var body: some View {
@@ -67,74 +158,12 @@ struct PapersView: View {
                     .padding(.top, 8)
                     .padding(.bottom, Space.s3)
 
-                Panel(border: Palette.accent) {
-                    Mono("If you're separated today", size: 9.5, color: Palette.a700)
-
-                    // Nothing here is drawn about a point nobody has agreed.
-                    //
-                    // This card used to draw all of it unconditionally, so a
-                    // blank trip got an empty headline and ". Agreed at 00:53."
-                    // — a bare full stop where the place should be, and
-                    // `.distantPast` rendered as a time somebody chose. Both
-                    // halves of the same mistake: copy built from a value that
-                    // exists without being an answer.
-                    if store.hasCurrentMeetingPoint {
-                        Text(store.meeting.place)
-                            .font(Typeface.heading(20, .semibold))
-                            .foregroundStyle(Palette.text)
-                            .padding(.top, 5)
-                        // No phone number here: the app is never given one, and
-                        // a number it was never told is not a fact it can state.
-                        // The half a driver can read, when there is one. Drawn
-                        // here as well as on Separated because this is the tab
-                        // that gets handed to a stranger, and it is the only
-                        // line on it they have a chance of acting on. Nothing is
-                        // drawn when the place has no script — the app can't
-                        // write one.
-                        if !store.meeting.localScript.isEmpty {
-                            Text(store.meeting.localScript)
-                                .font(Typeface.heading(16, .semibold))
-                                .foregroundStyle(Palette.a700)
-                                .padding(.top, 5)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        if let line = agreedLine {
-                            Text(line)
-                                .font(Typeface.body(12))
-                                .foregroundStyle(Palette.n700)
-                                .lineSpacing(4)
-                                .padding(.top, 5)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-
-                        OutlineButton(title: "We got separated", minHeight: 46, size: 15) {
-                            store.startSeparated()
-                            showingSeparated = true
-                        }
-                        .padding(.top, Space.s3)
-                    } else {
-                        Text(store.meeting.isSet ? "Nothing agreed in \(store.meetingHere) yet" : "Nothing agreed yet")
-                            .font(Typeface.heading(20, .semibold))
-                            .foregroundStyle(Palette.text)
-                            .padding(.top, 5)
-                        Aside(text: notAgreedLine, size: 12)
-                            .padding(.top, 5)
-                        // Offered for the emergency numbers and the two
-                        // phrases, which are no less use on a night nobody
-                        // agreed anywhere. Where the app knows neither a place
-                        // nor the country, the screen would be a headline over
-                        // nothing, so it isn't offered.
-                        if store.canStartSeparated {
-                            OutlineButton(title: "We got separated", minHeight: 46, size: 15) {
-                                store.startSeparated()
-                                showingSeparated = true
-                            }
-                            .padding(.top, Space.s3)
-                        }
-                    }
+                // Not on a closed trip: the day it is about has happened, and
+                // the place they'd have met is in the book.
+                if canEdit {
+                    separatedPanel
+                    SectionRule(top: Space.s4)
                 }
-
-                SectionRule(top: Space.s4)
 
                 // Per-trip, so a new trip opens with no papers rather than
                 // somebody else's. `add` sits in the header the way the
@@ -147,7 +176,7 @@ struct PapersView: View {
                     // papers and leaves the app exactly where it was, so an
                     // `add` here would offer to start filling in a vault that
                     // had just been deliberately emptied.
-                    if canEditDocuments {
+                    if canEdit {
                         Button { addingDocument = true } label: {
                             // Padded before `contentShape`, like the control
                             // below it: a 10pt word a few points above a 44pt
@@ -185,7 +214,7 @@ struct PapersView: View {
                         // change or remove it. Both used to be a tap, a scroll
                         // and a small grey word deeper in.
                         .contextMenu {
-                            if canEditDocuments {
+                            if canEdit {
                                 Button("Edit") { editingDocument = document; store.learned(.document) }
                                 Button("Delete", role: .destructive) {
                                     deletingDocument = document
@@ -196,7 +225,7 @@ struct PapersView: View {
                     }
 
                     // Until it has been used once (`hintsLearned`).
-                    if canEditDocuments, store.showsHint(.document) {
+                    if canEdit, store.showsHint(.document) {
                         Aside(text: "Tap a document to open it; hold it to edit or delete.",
                               size: 11.5)
                             .padding(.top, Space.s2)
@@ -307,18 +336,21 @@ struct PapersView: View {
                     NavigationLink {
                         CountryCardView(facts: facts)
                     } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(facts.country)
-                                    .font(Typeface.heading(17, .semibold))
-                                    .foregroundStyle(Palette.text)
-                                Aside(text: countrySubtitle(facts), size: 11.5, color: Palette.n600)
-                            }
-                            Spacer()
-                            Mono("country", size: 10, trackingRatio: 0.08, color: Palette.a700)
-                        }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                        CountryCardRow(facts: facts)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // And the one after the next border, while there is still a
+                // shop on this side of it that sells the adapter.
+                if let next = store.nextCountryCard {
+                    Rule()
+
+                    NavigationLink {
+                        CountryCardView(facts: next.facts, arrivingOn: store.date(forDay: next.day))
+                    } label: {
+                        CountryCardRow(facts: next.facts,
+                                       when: next.days == 1 ? "Tomorrow" : "In two days")
                     }
                     .buttonStyle(.plain)
                 }
@@ -352,6 +384,10 @@ struct PapersView: View {
             // list in between.
             .fullScreenCover(isPresented: $showingCards) {
                 ShowThisView()
+            }
+            // The same picker Today opens. It loads and saves for itself.
+            .sheet(isPresented: $pickingMeetingPoint) {
+                MeetingPointPicker()
             }
             .sheet(isPresented: $managingCards) {
                 ShowCardsView()
@@ -402,15 +438,6 @@ struct PapersView: View {
 
     /// The language of wherever they are, or a name for not knowing.
     private var languageName: String { store.currentLanguage ?? "the local language" }
-
-    /// Names what is actually on the card rather than describing it in general,
-    /// so a country carrying only sockets doesn't promise phrases.
-    private func countrySubtitle(_ facts: CountryFacts) -> String {
-        var parts = ["Emergency numbers"]
-        if facts.phrases != nil { parts.append("two sentences") }
-        if facts.power != nil { parts.append("plugs") }
-        return parts.joined(separator: " · ")
-    }
 
     /// The badge counts the scans this phone actually holds, and falls back to
     /// whatever the document was labelled.

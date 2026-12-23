@@ -47,7 +47,7 @@ DiThoiWidget/      WidgetBundle, DayWidget (timeline), MarkMomentControl (iOS 18
 docs/              README, architecture, expansion, CHANGELOG; archive/
 Tools/             run-checks.sh, CheckTrip.swift, VerifyTrip.swift,
                    render-icons.sh, RenderIcons, build-cities.sh
-Screenshots/       148 files: most screens, some at AX sizes
+Screenshots/       154 files: most screens, some at AX sizes
 ```
 
 About 48k lines of Swift, 9k of them checks, no third-party dependencies. Not every model rule is in a
@@ -56,18 +56,18 @@ check: `Features/` and `Root/` aren't compiled by the checks.
 ## Before you change anything
 
 ```bash
-./Tools/run-checks.sh          # 1,872 model assertions, macOS, no simulator
+./Tools/run-checks.sh          # 1,901 model assertions, macOS, no simulator
 ./Tools/render-icons.sh        # regenerates the icon set and re-tests actool
 ```
 
 - Run the checks after touching `Model/` or `Shared/`. They also run two stores
   against one loopback box, which is how sync is verified with no account. (§6.1)
 - Reach any screen with `xcrun simctl launch <device> com.lovedones.dithoi
-  -resetTrip -screen <route>`. There are 88 routes, plus `-day N` (zero or
+  -resetTrip -screen <route>`. There are 90 routes, plus `-day N` (zero or
   negative allowed), `-seedItinerary`, `-seedJournal`, `-seedSpending`,
   `-seedLayover`, `-seedSettlement`, `-seedLetters` (with `-openLetter`), `-seedDraft`, `-noBudget`, `-planned`, `-seedPreTrip`,
   `-featuresOff a,b`, `-skip CODES`, `-unplaced CODES`, `-lastLetter`,
-  `-bottom`, `-meetingDaysAgo N`, `-seedMeetingHistory` and `-clock HH:mm`. The empty states are half of what there is to look at, which is
+  `-bottom`, `-meetingDaysAgo N`, `-meetingDetail "…"`, `-seedMeetingHistory` and `-clock HH:mm`. The empty states are half of what there is to look at, which is
   why seeding is a flag, not a route. (§6.2)
 - **Take the screenshots.** Eleven rounds of fully green checks have sat over a
   screen that was wrong. (§6.3)
@@ -380,8 +380,12 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
 - The Papers row shows the cards; `edit` manages them. (§3.12)
 - Papers carries no settings: setup, sharing and the shelf are behind one
   "Trip" row (`TripHubView`). (§8.6)
-- "We got separated" asks `canStartSeparated`: a meeting point or a known
-  country. (§8.6)
+- "We got separated" asks `canStartSeparated`: a live trip, and a meeting point
+  or a known country. Papers draws the panel only where it can be edited; the
+  place in it opens the picker, and the button is its sibling. (§8.6)
+- Separated's headline puts "the" only before a lower-case spot and never
+  re-cases somebody's words. A detail that opens "by" or "under" gives way to
+  the place. (§3.11)
 - Show-this turns the idle timer off and restores what it found. (§8.6)
 - Hold to edit or delete. Cards delete with undo; documents delete behind a
   confirmation. (§3.12)
@@ -401,6 +405,9 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
   (§8.5)
 - A tile dials `CountryFacts.dialURL` or nothing, and prints the number either
   way. Never a fallback number. (§8.5)
+- The next country's card (`nextCountryCard`, the last two days) is extra to the
+  current one, never instead of it. Its tiles don't dial, and it says from which
+  day it applies. Separated asks only for `currentCountry`. (§8.5)
 
 ### Money
 - "Spent today" counts every expense in local money. It puts "≈" in front only

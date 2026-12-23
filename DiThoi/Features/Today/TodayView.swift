@@ -38,7 +38,7 @@ struct TodayView: View {
     /// One destination rather than two `navigationDestination(isPresented:)`
     /// modifiers on the same view: stacked, the later one can swallow the
     /// earlier and the push silently does nothing.
-    private enum Destination: Hashable { case itinerary, today, letters, book(spread: Int), tripHub, ledger(day: Int) }
+    private enum Destination: Hashable { case itinerary, today, letters, book(spread: Int), tripHub, ledger(day: Int), country }
 
     var body: some View {
         NavigationStack {
@@ -70,6 +70,13 @@ struct TodayView: View {
                     TripHubView()
                 case .ledger(let day):
                     LedgerView(day: day)
+                case .country:
+                    // The row that opens it is drawn on the same lookup.
+                    if let facts = CountryFacts.lookup(store.currentCountry) {
+                        CountryCardView(facts: facts)
+                    } else {
+                        ItineraryView()
+                    }
                 }
             }
             .sheet(item: $readingLetter) { letter in
@@ -566,6 +573,16 @@ struct TodayView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+
+            // Where they are now. Reading its card isn't an answer about the
+            // book, so it leaves the panel up.
+            if let here = store.arrivedCountryCard(after: leg) {
+                Rule()
+                    .padding(.top, Space.s2)
+                Button { going = .country } label: { CountryCardRow(facts: here) }
+                    .buttonStyle(.plain)
+                    .padding(.top, Space.s1)
+            }
         }
         .padding(.bottom, Space.s3)
     }
@@ -1225,7 +1242,10 @@ struct MeetingPointPicker: View {
                     WrittenField(label: "Which bit of it", text: $detail,
                                  placeholder: "north end, by the steps",
                                  note: "The part you say out loud when one of you is already standing there.",
-                                 size: 17)
+                                 size: 17,
+                                 // A bit of a place is rarely a name, and
+                                 // Separated reads it after "Go to the".
+                                 capitalisation: .never)
                         .padding(.top, Space.s4)
 
                     // Not a sample phrase: any real one would have to be in

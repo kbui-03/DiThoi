@@ -1704,6 +1704,15 @@ was `detail.components(separatedBy: ",").first ?? "meeting point"`, and splittin
 produce nothing. It is the store's now (`separatedHeadline`), where a check can
 read it.
 
+**"the" depends on what they typed.** The article was put in front of whatever
+came back, and the keyboard capitalises, so "Second floor" read "Go to the
+Second floor". It goes only before a spot in lower case: a capital is a name or
+might be, and the app never re-cases it, because it can't tell "Second floor"
+from "McDonald's". An article they typed is dropped so it isn't said twice. A
+detail that opens with a preposition ("by the ticket windows") is a position,
+not a destination, so the headline is the place and the detail stays on the card
+below (`whereaboutsWords`). "Which bit of it" no longer capitalises as you type.
+
 **Replacement copy for an empty state has to compute its own promises too.** The
 first version of Separated's said "the distance below is still yours, and the
 emergency numbers are still here" — on a trip with no location fix and no country,
@@ -2454,7 +2463,7 @@ There is no simulator in CI and no XCTest target. Verification is two things:
 ### 6.1 `./Tools/run-checks.sh`
 
 Compiles everything in `DiThoi/Model/` and `Shared/` plus `Tools/VerifyTrip.swift`
-for **macOS** and runs 1,872 assertions — no simulator; the compile takes a
+for **macOS** and runs 1,901 assertions — no simulator; the compile takes a
 few minutes, the run a few seconds. It
 covers trip shape, rate conversion and round-tripping, budget derivation, the
 date-shift invariants, itinerary reflow after all four edit operations, the
@@ -2530,10 +2539,13 @@ To reach a screen without walking a flow (`#if DEBUG`, out of Release):
 xcrun simctl launch <device> com.lovedones.dithoi -resetTrip -screen money
 ```
 
-88 routes. `readmoment` is a moment opened from the trail (with a photograph
+90 routes. `readmoment` is a moment opened from the trail (with a photograph
 under `-seedJournal`), `placestop` the map that places a stop (Tha Ton, which
 the city list doesn't know), and `archivedtrail` the trail as the shelf opens
-it (`archivedmoney` is the ledger the same way, and with no seeds the empty one).
+it (`archivedmoney` is the ledger the same way, and with no seeds the empty one;
+`archivedpapers` is Papers, which no screen offers on a closed trip).
+`nextcountry` is the next country's card read before the border, with
+`-seedItinerary` and a `-day` in a country's last two (22, for Vietnam).
 `addexpense -note "Guesthouse" -nights 5` types a stay, which is what draws the
 nights stepper, `-seedSettlement` has the other
 traveller ask to settle up (`-seedSettlementMine`, this one), and `-seedLayover` buys breakfast in Singapore dollars, which no
@@ -2561,7 +2573,8 @@ far — nothing else seeds an expense, so the facts line had none. `-day N` move
 switches features off after the seeds (`TripFeatures`' own names);
 `-seedPreTrip` files €1,240 of flights twenty days before departure;
 `-meetingDaysAgo N` pins Wat Phra Singh and dates it N days back (with `-day 14`
-the same stop, with `-day 30` another); `-clock HH:mm` makes it that time today,
+the same stop, with `-day 30` another), and `-meetingDetail "Second floor"` sets
+which bit of it; `-clock HH:mm` makes it that time today,
 so the small hours can be photographed. `-screen widget` draws all four widget
 families; `dayplan`, `showcards`, `showcard`, `country` reach the newer screens.
 `countryedit`, `renamestop`, `addstop` (typed "Chiang Rai", so the "on the map"
@@ -2654,7 +2667,7 @@ Three traps in the routes themselves, all learned the hard way:
   same argument applies to any conditional warning: a route that can only reach
   the quiet branch signs the screen off having never shown the loud one.
 
-148 screenshots — most screens, some at accessibility sizes — are in
+154 screenshots — most screens, some at accessibility sizes — are in
 [Screenshots/](../Screenshots), at the repository root.
 
 **A Simulator window can stop repainting while the device is fine.** After a
@@ -3875,6 +3888,20 @@ nobody chose, in a country that may not answer it. `CountryFacts.dialURL` is
 the link or `nil`, `nil` prints the number undialled, and a check holds every
 number in the table to it.
 
+**The next country's card comes before the border.** Papers only knew
+`currentCountry`, so Korea's sockets appeared after the last chance to buy the
+adapter. `nextCountryCard` is the country that starts where this one ends, for
+this one's last two days: live trips only, never before departure (where
+`dayNumber` is pinned to 1), never for a country with no card, and never for
+more of the same country. It is a second row under the current one, and
+Separated doesn't know it exists. **Its call tiles don't dial.** Read ahead, the
+card had live tiles for Vietnam's police over "Tap one to dial it" while they
+were still in Thailand, with the date at the very bottom; it was the screenshot
+that showed it. The numbers are printed, and the line under them says from
+which day they apply. Today's "Thailand is done" panel links to the card for
+where they are now (`arrivedCountryCard(after:)`), and reading it doesn't
+retire the panel.
+
 ### 8.6 The papers (`Model/ScanVault.swift`, `Features/Papers/`)
 
 Everything under the vault had been built and hardened for two phases — the
@@ -3940,7 +3967,15 @@ said "Invite" over a first sentence saying nobody could be.
 meeting point, which hid the emergency numbers and the two phrases on exactly
 the night nobody had agreed one. `canStartSeparated` is a point *or* a country
 `CountryFacts` knows; with neither the screen would be a headline over nothing,
-so it isn't offered.
+so it isn't offered. Nor on a closed trip: `canStartSeparated` and
+`startSeparated()` both ask `isLive`, and Papers leaves the panel out, because
+the day it is about has happened.
+
+**The meeting point can be changed where it is read.** The panel had the accent
+border of something tappable and did nothing; the only way to move the point was
+on Today. The place is a button to the same `MeetingPointPicker`, marked "change"
+or "pick one". "We got separated" is its sibling inside the panel, never nested
+in it.
 
 **Show-this keeps the screen awake.** It went to full brightness and then dimmed
 and locked in a stranger's hand. `ShowThisView` turns the idle timer off and puts
