@@ -78,7 +78,7 @@ struct BookPreviewView: View {
                         }
 
                         if plan.skippedDays > 0 {
-                            Aside(text: "\(Formatting.spelledCount(plan.skippedDays, "night", spellingUpTo: 0)) without a page. The book closes over them.",
+                            Aside(text: "\(Formatting.spelledCount(plan.skippedDays, "night", spellingUpTo: 0)) without a page. The page after each gap says so in one small line.",
                                   size: 12)
                                 .padding(.top, Space.s3)
                         }

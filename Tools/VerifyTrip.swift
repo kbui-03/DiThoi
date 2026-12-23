@@ -5401,6 +5401,187 @@ struct Verify {
                   !small.myEntries.contains { $0.dayNumber == 13 })
         }
 
+        print("— a page not finished yet —")
+        do {
+            // The composer kept tonight's page in view state, so a phone that
+            // died took the evening's line with it.
+            let fixture = CheckTrip.snapshot()
+            let library = TripLibrary(key: "dithoi.library.checks-drafts")
+            library.erase()
+            var clock = CheckTrip.date(day: 12, hour: 22, start: fixture.start)
+            func open(_ snapshot: TripSnapshot, key: String? = nil) -> TripStore {
+                TripStore(storeKey: key, snapshot: snapshot, clock: { clock },
+                          ritual: SilentRitualScheduler(), library: library)
+            }
+            func page(_ day: Int, _ line: String, in phone: TripStore) -> JournalEntry {
+                JournalEntry(dayNumber: day, date: phone.date(forDay: day), city: phone.cityStamp(forDay: day),
+                             line: line, tags: [], hasPhoto: false, author: phone.role)
+            }
+
+            let key = "dithoi.trip.checks-drafts"
+            let phone = open(fixture, key: key)
+            phone.deleteEntry(day: 12)
+            let nights = phone.nightsWritten
+            let missed = phone.missedNights
+            check("a page nobody has touched is no draft", {
+                phone.keepDraft(phone.untouchedPage(forDay: 12))
+                return phone.pageDraft(forDay: 12) == nil && phone.draftNote(forDay: 12) == nil
+            }())
+
+            var draft = phone.untouchedPage(forDay: 12)
+            draft.line = "The ferry was late and "
+            draft.photoID = "draft-photo"
+            draft.extraPhotoIDs = ["draft-extra"]
+            let moment = UUID()
+            draft.borrowed = [moment: "draft-extra"]
+            phone.keepDraft(draft)
+            let stored = await phone.flushAndWait()
+            if stored, case .trip(let onDisk) = TripSnapshot.stored(key: key) {
+                let back = open(onDisk).pageDraft(forDay: 12)
+                check("a page half-written is there after a relaunch, as it was left",
+                      back == draft && back?.borrowed[moment] == "draft-extra", "\(String(describing: back))")
+            } else {
+                check("a page half-written is there after a relaunch, as it was left", false, "nothing on disk")
+            }
+            Storage.forget(key)
+
+            check("it isn't a page: not in the book, not written, still missed later",
+                  phone.nightsWritten == nights && phone.tonightsEntry == nil && phone.missedNights == missed
+                      && phone.bookPlan == phone.freshBookPlan())
+            check("the rows say so, in its own words",
+                  phone.draftNote(forDay: 12) == "not finished"
+                      && phone.draftTitle(forDay: 12) == "The ferry was late and")
+            check("the prune keeps its photographs",
+                  phone.referencedPhotoIDs.isSuperset(of: ["draft-photo", "draft-extra"]))
+            let sent = (try? JSONEncoder().encode(phone.payload)).flatMap { String(data: $0, encoding: .utf8) }
+            check("and none of it is sent to the other phone",
+                  sent.map { !$0.contains("ferry") && !$0.contains("draft-photo") } == true)
+
+            draft.line = "The ferry was late and nobody minded"
+            phone.keepDraft(draft)
+            check("a night has one draft, the last one",
+                  phone.pageDrafts.count == 1 && phone.pageDraft(forDay: 12)?.line == draft.line)
+            var publishes = 0
+            let watching = phone.objectWillChange.sink { publishes += 1 }
+            phone.keepDraft(draft)
+            check("keeping the same thing again redraws nothing", publishes == 0, "\(publishes)")
+            watching.cancel()
+
+            phone.save(entry: page(12, "The ferry was late.", in: phone))
+            check("saving the page ends the draft",
+                  phone.pageDraft(forDay: 12) == nil && phone.tonightsEntry?.line == "The ferry was late.")
+
+            // Changes to a page that is already in the book.
+            var change = phone.untouchedPage(forDay: 12)
+            check("a saved page opens as it was saved", change.line == "The ferry was late.")
+            change.line += "  "
+            phone.keepDraft(change)
+            check("a trailing space isn't a change", phone.pageDraft(forDay: 12) == nil)
+            change.line = "The ferry never came."
+            phone.keepDraft(change)
+            check("changes wait beside the page, and the book keeps the saved one",
+                  phone.draftNote(forDay: 12) == "changes not saved"
+                      && phone.tonightsEntry?.line == "The ferry was late.")
+            check("and the print file says which it has",
+                  phone.draftsLeftOutLine == "Day 12 has changes that aren't saved, so the book has it as it was.",
+                  phone.draftsLeftOutLine ?? "nil")
+            phone.keepDraft(phone.untouchedPage(forDay: 12))
+            check("changed back by hand, there is nothing waiting", phone.pageDraft(forDay: 12) == nil)
+            phone.keepDraft(change)
+            phone.discardDraft(forDay: 12)
+            check("thrown away, the saved page stands",
+                  phone.pageDraft(forDay: 12) == nil && phone.tonightsEntry?.line == "The ferry was late.")
+            phone.keepDraft(change)
+            phone.deleteEntry(day: 12)
+            check("taking the page out takes its changes too",
+                  phone.pageDraft(forDay: 12) == nil && phone.tonightsEntry == nil)
+
+            // Two nights waiting, and what the book says about them.
+            for day in [10, 11, 12] {
+                phone.deleteEntry(day: day)
+                phone.keepDraft(PageDraft(dayNumber: day, author: phone.role, line: "Half"))
+            }
+            check("each night waiting is named",
+                  phone.draftsLeftOutLine == "Days 10, 11 and 12 aren't finished, so they aren't in the book.",
+                  phone.draftsLeftOutLine ?? "nil")
+            phone.keepDraft(PageDraft(dayNumber: 13, author: phone.role, line: "Tomorrow"))
+            check("a night that hasn't begun can't be started", phone.pageDraft(forDay: 13) == nil)
+            phone.keepDraft(PageDraft(dayNumber: 9, author: phone.role.other, line: "Not mine"))
+            check("nor can the other traveller's", !phone.pageDrafts.contains { $0.author != phone.role })
+
+            // Moving the trip moves nothing here: a draft has no date.
+            let before = phone.pageDrafts
+            phone.setStart(phone.date(forDay: 0))
+            check("moving the start leaves the drafts on their nights", phone.pageDrafts == before)
+            phone.setStart(phone.date(forDay: 2))
+
+            // The observer writes no pages.
+            let home = open(fixture)
+            home.becomeObserver()
+            home.keepDraft(PageDraft(dayNumber: 12, author: home.role, line: "From home"))
+            check("the observer keeps no draft", home.pageDrafts.isEmpty)
+
+            var waiting = PageDraft(dayNumber: 12, author: phone.role, line: "Half")
+            waiting.photoID = "shelved-draft"
+            phone.keepDraft(waiting)
+            phone.closeTrip()
+            waiting.line = "More"
+            phone.keepDraft(waiting)
+            check("a closed trip takes no more", phone.pageDraft(forDay: 12)?.line == "Half")
+            phone.beginNextTrip()
+            check("the next trip starts with none, and the shelved one keeps its photograph",
+                  phone.pageDrafts.isEmpty && phone.referencedPhotoIDs.contains("shelved-draft"))
+            library.erase()
+
+            let emptied = open(fixture)
+            emptied.keepDraft(PageDraft(dayNumber: 12, author: emptied.role, line: "Half a line, kept"))
+            let had = !emptied.pageDrafts.isEmpty
+            emptied.resetTrip()
+            check("emptying the trip empties them", had && emptied.pageDrafts.isEmpty)
+        }
+
+        print("— what the Book tab says —")
+        do {
+            // "The book skips them", and the book prints "Day 13 · no page".
+            let fixture = CheckTrip.snapshot()
+            func at(day: Int, _ hour: Int = 20, writing days: [Int], books: Bool = true) -> TripStore {
+                let store = TripStore(storeKey: nil, snapshot: fixture,
+                                      clock: { CheckTrip.date(day: day, hour: hour, start: fixture.start) },
+                                      ritual: SilentRitualScheduler())
+                store.journal = days.map {
+                    JournalEntry(dayNumber: $0, date: store.date(forDay: $0), city: "", line: "x",
+                                 tags: [], hasPhoto: false, author: store.role)
+                }
+                store.features.printedBooks = books
+                return store
+            }
+            let last = fixture.dayCount
+            let on = at(day: 12, writing: [1, 2, 5])
+            check("a missed night is a line in the book, and the tab says so",
+                  on.missedNightsLine == "You've missed 8 nights. Nobody minds; the book marks each gap with one small line."
+                      && on.bookPlan.skippedDays == 2, on.missedNightsLine)
+            check("with no book it promises nothing about one",
+                  at(day: 12, writing: [1], books: false).missedNightsLine == "You've missed 10 nights. Nobody minds."
+                      && !at(day: 12, writing: [1], books: false).backfillReassurance.contains("book"))
+            check("the headline counts while there are days to count",
+                  on.bookHeadline == "Twelve days in" && at(day: 1, writing: []).bookHeadline == "One day in")
+            check("the last night is still being written after midnight",
+                  !at(day: last, 23, writing: []).isTripWritten && !at(day: last + 1, 1, writing: []).isTripWritten
+                      && at(day: last + 1, 5, writing: []).isTripWritten)
+            let over = at(day: last + 9, writing: Array(1...last))
+            check("and then it is the whole trip",
+                  over.bookHeadline == "The whole trip" && over.missedNightsLine == "Not one night missed.",
+                  "\(over.bookHeadline) / \(over.missedNightsLine)")
+            // Nights missed at the end have no page after them to carry a line.
+            let early = at(day: last + 9, writing: Array(1...(last - 3)))
+            check("nights missed at the very end promise no line",
+                  early.bookPlan.skippedDays == 0
+                      && early.missedNightsLine == "You missed 3 nights. Nobody minds.",
+                  early.missedNightsLine)
+            check("the sharing screen doesn't promise the books will meet",
+                  on.whatTravels.first { $0.title == "Your pages" }?.detail == "Yours alone. Each of you has your own book.")
+        }
+
         print("— money spent before the trip —")
         do {
             // €1,240 of flights put a trip "nine days behind the burn" on day 1
@@ -7226,7 +7407,7 @@ struct Verify {
             // rather than the payload: that one already fails on a stray field,
             // and the way past it is to add the name to the list.
             check("and nobody has let a private one onto that list",
-                  Set(allowed).isDisjoint(with: ["journal", "letters", "moments", "documents"]))
+                  Set(allowed).isDisjoint(with: ["journal", "pageDrafts", "letters", "moments", "documents"]))
             // Moments, pins and the trail read a position too, so a line that
             // says only Separated does is a promise the code already broke.
             check("the location line doesn't claim only Separated reads it",

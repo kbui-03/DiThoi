@@ -47,7 +47,7 @@ DiThoiWidget/      WidgetBundle, DayWidget (timeline), MarkMomentControl (iOS 18
 docs/              README, architecture, expansion, CHANGELOG; archive/
 Tools/             run-checks.sh, CheckTrip.swift, VerifyTrip.swift,
                    render-icons.sh, RenderIcons, build-cities.sh
-Screenshots/       141 files: most screens, some at AX sizes
+Screenshots/       148 files: most screens, some at AX sizes
 ```
 
 About 48k lines of Swift, 9k of them checks, no third-party dependencies. Not every model rule is in a
@@ -56,7 +56,7 @@ check: `Features/` and `Root/` aren't compiled by the checks.
 ## Before you change anything
 
 ```bash
-./Tools/run-checks.sh          # 1,841 model assertions, macOS, no simulator
+./Tools/run-checks.sh          # 1,872 model assertions, macOS, no simulator
 ./Tools/render-icons.sh        # regenerates the icon set and re-tests actool
 ```
 
@@ -65,7 +65,7 @@ check: `Features/` and `Root/` aren't compiled by the checks.
 - Reach any screen with `xcrun simctl launch <device> com.lovedones.dithoi
   -resetTrip -screen <route>`. There are 88 routes, plus `-day N` (zero or
   negative allowed), `-seedItinerary`, `-seedJournal`, `-seedSpending`,
-  `-seedLayover`, `-seedSettlement`, `-seedLetters` (with `-openLetter`), `-noBudget`, `-planned`, `-seedPreTrip`,
+  `-seedLayover`, `-seedSettlement`, `-seedLetters` (with `-openLetter`), `-seedDraft`, `-noBudget`, `-planned`, `-seedPreTrip`,
   `-featuresOff a,b`, `-skip CODES`, `-unplaced CODES`, `-lastLetter`,
   `-bottom`, `-meetingDaysAgo N`, `-seedMeetingHistory` and `-clock HH:mm`. The empty states are half of what there is to look at, which is
   why seeding is a flag, not a route. (§6.2)
@@ -83,7 +83,7 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
   whether it landed, and the next foreground retries. (§3.2)
 - The migration writes, reads back, and only then removes. Never remove on
   faith. (§3.2)
-- Journals, letters, moments and documents are not fields on `SyncPayload`.
+- Journals, page drafts, letters, moments and documents are not fields on `SyncPayload`.
   Don't tidy them in. A reflection check pins the field list. (§3.5)
 - `letterKeys` on the payload holds public keys only. The private half is in the
   Keychain, in neither the payload nor the snapshot. (§3.5)
@@ -337,8 +337,8 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
 - Empty states compute their own promises. Separators belong to the clause,
   not the line ("12 Jan · "). (§5.1, §3.11)
 - Every editable sheet keeps its work. New work uses `guardsUnsavedWork`; an
-  edit to something that exists commits on `onDisappear`; a letter saves as a
-  draft, and an empty one goes. (§5.1)
+  edit to something that exists commits on `onDisappear`; a letter and tonight's
+  page save as drafts, and an empty one goes. (§5.1)
 - A composer holds what it writes to disk (`PhotoStore.hold`) until it knows
   what was kept, or the foreground prune takes it. (§5.1)
 
@@ -516,7 +516,8 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
   first, and nothing grows above the picture row. (§8.2)
 - Moments are packed by weight in `build`, and spreads carry their ids. They
   print with their country, short groups riding on the opener. (§8.2)
-- A missed night leaves a line, not a gap. The stamps page names the stops
+- A missed night leaves a line, not a gap, and copy about one says so
+  (`missedNightsLine`, `backfillReassurance`). The stamps page names the stops
   they skipped, `skippedLine`. (§8.2)
 - The day page's text is proven to fit in CoreText at every size. The occasion
   and footer facts are inside that proof. (§8.2)
@@ -548,6 +549,14 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
 - `save(entry:)` replaces on `(dayNumber, author)`, and refuses a night that
   hasn't begun (`canWritePage(forDay:)`). Before departure the Book tab draws
   no rows. (§8.1)
+- An unfinished page is a `PageDraft`, never a flagged `JournalEntry`: a draft is
+  not in the book, the missed nights or the reminder. It has no date.
+  `referencedPhotoIDs` walks drafts, live and shelved. (§8.1)
+- A draft is a difference from `untouchedPage(forDay:)`; measure against that,
+  never against the draft. Closing asks nothing, so every row over a drafted
+  night says `draftNote(forDay:)`. (§8.1)
+- "The trip is over" on the Book tab is `isTripWritten`, by the night, never
+  `phase`. (§8.1)
 - A page is stamped with `cityStamp(forDay:)`, never `city(forDay:)`'s
   em-dash, and read through `city(of:)`: a stamp wins, empty resolves against
   the itinerary. (§8.1)

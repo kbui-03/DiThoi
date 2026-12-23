@@ -131,7 +131,7 @@ struct RitualPrompt: Equatable {
 
 /// H4 · the backfill offer.
 ///
-/// The design forgives missed nights everywhere ("the book skips them"), so the
+/// The design forgives missed nights everywhere ("Nobody minds"), so the
 /// one place it mentions them is a single offer, once, for the night just gone.
 /// `offered` is what stops it becoming nagging: a day that has been asked about
 /// can never be asked about again, whatever happens to the page afterwards.
