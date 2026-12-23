@@ -7,17 +7,18 @@ import Foundation
 /// once the share sheet is done with it, and on background. Nothing else on
 /// the phone keeps a copy.
 ///
-/// Home money is worked out at today's rates, because those are the only
-/// rates the phone has — it keeps no history of what a baht was worth on day
-/// 3. The column says so in its heading rather than leaving a spreadsheet to
-/// imply otherwise.
+/// Home money is each line at its own rate, so exporting twice gives the same
+/// figures. The rate and its date are columns too: a line backdated, or older
+/// than `Expense.rate`, carries a rate from a later day than its own, and a
+/// spreadsheet should show that rather than imply otherwise.
 extension TripStore {
 
     /// One row per live line, oldest first, which is how a spreadsheet reads.
     var ledgerCSV: String {
-        let homeColumn = "\(homeCurrency.code) at today's rate"
+        let home = homeCurrency.code
         let header = ["Date", "Day", "Country", "What for", "Counts as", "Guessed",
-                      "Amount", "Currency", homeColumn, "Paid by", "Split",
+                      "Amount", "Currency", home, "Rate per 1 \(home)", "Rate from",
+                      "Paid by", "Split",
                       "Other's share", "Kind"]
         var rows = [header]
         for line in ledger.reversed() {
@@ -38,6 +39,8 @@ extension TripStore {
                 Formatting.decimal(line.amount, places: line.currency.decimals, grouping: false),
                 line.currency.code,
                 Formatting.decimal(inHome(line), places: homeCurrency.decimals, grouping: false),
+                rateColumn(line),
+                rateDateColumn(line),
                 paidBy,
                 isSettlement ? "" : line.split.label.lowercased(),
                 isSettlement ? "" : "\(Int((line.shareOwedByOther * 100).rounded()))%",
@@ -47,6 +50,24 @@ extension TripStore {
         // CRLF, which RFC 4180 asks for and every spreadsheet accepts.
         return rows.map { $0.map(LedgerExport.field).joined(separator: ",") }
             .joined(separator: "\r\n") + "\r\n"
+    }
+
+    /// "38.35": the line's money per one of home's. Blank where nothing was
+    /// converted. More places the smaller it is, or euros per yen is "0.01".
+    private func rateColumn(_ line: Expense) -> String {
+        let home = inHome(line)
+        guard line.currency != homeCurrency, home > 0 else { return "" }
+        let rate = line.amount / home
+        return Formatting.decimal(rate, places: rate >= 100 ? 2 : rate >= 1 ? 4 : 8, grouping: false)
+    }
+
+    /// The day the rate is from: the line's own, or the phone's where the line
+    /// has none that reaches home money.
+    private func rateDateColumn(_ line: Expense) -> String {
+        guard line.currency != homeCurrency else { return "" }
+        let recorded = isAtOwnRate(line, into: [homeCurrency]) ? line.rate?.asOf : nil
+        guard let asOf = recorded ?? rates.snapshot.updatedAt else { return "built-in" }
+        return asOf.text("yyyy-MM-dd")
     }
 
     /// "Ledger — Thailand '26.csv". The name is the trip's display name with

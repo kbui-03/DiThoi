@@ -121,7 +121,7 @@ final class SyncCoordinator: ObservableObject {
 
     /// One round. Returns the merged payload for the store to apply, or nil if
     /// nothing changed hands.
-    func sync(local: SyncPayload, as role: Traveller) async -> SyncPayload? {
+    func sync(local: SyncPayload, as role: Traveller, isObserver: Bool = false) async -> SyncPayload? {
         guard transport.isAvailable else {
             state = .unavailable(reason: transport.unavailableReason ?? "")
             return nil
@@ -132,7 +132,7 @@ final class SyncCoordinator: ObservableObject {
 
         for attempt in 1...Self.attempts {
             do {
-                return try await round(local: local, as: role)
+                return try await round(local: local, as: role, isObserver: isObserver)
             } catch SyncError.conflict where attempt < Self.attempts {
                 // Straight back round: pull again, merge against what the other
                 // phone just wrote, push that. Nothing is lost, because the
@@ -157,9 +157,9 @@ final class SyncCoordinator: ObservableObject {
 
     /// Pull, merge, push. The merge is pure and lives in `SyncMerge`; this only
     /// sequences it.
-    private func round(local: SyncPayload, as role: Traveller) async throws -> SyncPayload {
+    private func round(local: SyncPayload, as role: Traveller, isObserver: Bool) async throws -> SyncPayload {
         let remote = try await transport.pull(tripID: local.tripID)
-        let result = remote.map { SyncMerge.merge(local: local, remote: $0, as: role) }
+        let result = remote.map { SyncMerge.merge(local: local, remote: $0, as: role, isObserver: isObserver) }
         let merged = result?.payload ?? local
 
         try await transport.push(merged)

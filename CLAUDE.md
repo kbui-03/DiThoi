@@ -47,7 +47,7 @@ DiThoiWidget/      WidgetBundle, DayWidget (timeline), MarkMomentControl (iOS 18
 docs/              README, architecture, expansion, CHANGELOG; archive/
 Tools/             run-checks.sh, CheckTrip.swift, VerifyTrip.swift,
                    render-icons.sh, RenderIcons, build-cities.sh
-Screenshots/       133 files: most screens, some at AX sizes
+Screenshots/       141 files: most screens, some at AX sizes
 ```
 
 About 48k lines of Swift, 9k of them checks, no third-party dependencies. Not every model rule is in a
@@ -56,16 +56,16 @@ check: `Features/` and `Root/` aren't compiled by the checks.
 ## Before you change anything
 
 ```bash
-./Tools/run-checks.sh          # 1,799 model assertions, macOS, no simulator
+./Tools/run-checks.sh          # 1,841 model assertions, macOS, no simulator
 ./Tools/render-icons.sh        # regenerates the icon set and re-tests actool
 ```
 
 - Run the checks after touching `Model/` or `Shared/`. They also run two stores
   against one loopback box, which is how sync is verified with no account. (§6.1)
 - Reach any screen with `xcrun simctl launch <device> com.lovedones.dithoi
-  -resetTrip -screen <route>`. There are 87 routes, plus `-day N` (zero or
+  -resetTrip -screen <route>`. There are 88 routes, plus `-day N` (zero or
   negative allowed), `-seedItinerary`, `-seedJournal`, `-seedSpending`,
-  `-seedLayover`, `-seedLetters` (with `-openLetter`), `-noBudget`, `-planned`, `-seedPreTrip`,
+  `-seedLayover`, `-seedSettlement`, `-seedLetters` (with `-openLetter`), `-noBudget`, `-planned`, `-seedPreTrip`,
   `-featuresOff a,b`, `-skip CODES`, `-unplaced CODES`, `-lastLetter`,
   `-bottom`, `-meetingDaysAgo N`, `-seedMeetingHistory` and `-clock HH:mm`. The empty states are half of what there is to look at, which is
   why seeding is a flag, not a route. (§6.2)
@@ -308,7 +308,8 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
 ### Today and the screens
 - Every panel that looks tappable is tappable and says so in words. A tappable
   `Panel` is pixel-identical to a dead one. (§5.1)
-- `RateStamp` is a `Button`; never nest it inside another. (§5.1)
+- `RateStamp` is a `Button`; never nest it inside another. "see today" is its
+  sibling, and shows only once something was spent. (§5.1)
 - A switched-off feature is off on Today: no spent column without
   `sharedLedger`, no page row without `nightlyPage`. (§5.1)
 - "Today together" is drawn on every phone. The letter card sits above it, and
@@ -433,9 +434,20 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
 - Only a stay repeats: ask `SpendCategory.nights(chosen:)`, never the stepper's
   own number, which outlives being hidden. The Save button's debt is
   `Expense.owed(nights:)`, every night of it. (§3.4)
-- `spent(inCountry:)` counts every line in the country through today's rate and
+- A line is converted at the rate written on it: `inHome(_ expense:)` or
+  `rates.snapshot.convert(line, to:)`, never its bare `amount`. An edit keeps the
+  rate, the merge keeps the earliest, the shipped rates are never written down,
+  and filling a blank isn't an edit. (§3.3)
+- `rateNote(for:into:)` is the words under a figure made of ledger lines; the
+  age of today's rates is for figures nobody has saved. (§3.3)
+- A settlement's transfer takes the proposal's rate, or a settled tab reopens
+  when the rate moves. (§3.3)
+- `spent(inCountry:)` counts every line in the country at its own rate and
   says `converted`. Settle up lists `settleCurrencies`, never `tripCurrencies`.
   (§3.4)
+- A pending settlement says so on the phone it waits on: `settlementAsk` on
+  Today, `settlementStanding` on Money, a notice from the merge. Never the
+  observer's, whose `role` is a traveller's slot. (§3.5)
 - Without sync (`settlesOnOnePhone`), both settle at one phone behind a
   question; the confirmer is the one asked, and `confirmedInPerson` stays
   optional. (§3.4)

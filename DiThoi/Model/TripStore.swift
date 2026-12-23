@@ -374,6 +374,13 @@ final class TripStore: ObservableObject {
             subscriptions.append(child.sink { [weak self] _ in self?.objectWillChange.send() })
         }
 
+        // Lines written before the phone had a live rate take the first one
+        // that lands. `$snapshot` also sends the current value now, which is
+        // how a ledger saved before lines carried a rate gets one.
+        rates.$snapshot
+            .sink { [weak self] snapshot in self?.backfillLineRates(from: snapshot) }
+            .store(in: &subscriptions)
+
         // A trip saved before waypoints named their stops still has to join up.
         // Non-destructive, so it costs nothing to run on every launch, and it
         // has to run somewhere both branches above reach.
@@ -1367,8 +1374,21 @@ final class TripStore: ObservableObject {
         rates.snapshot.convert(amount, from: currency, to: homeCurrency)
     }
 
+    /// A ledger line, at its own rate. Never `inHome(line.amount, from:)`,
+    /// which is what it would cost today.
     func inHome(_ expense: Expense) -> Double {
-        inHome(expense.amount, from: expense.currency)
+        rates.snapshot.convert(expense, to: homeCurrency)
+    }
+
+    /// What the expense sheet says an amount comes to: at the line's own rate
+    /// when that is what saving will keep, at today's otherwise.
+    func inHome(_ amount: Double, from currency: Currency, editing line: Expense?) -> Double {
+        guard var edited = line, edited.rate?.knows(currency) == true else {
+            return inHome(amount, from: currency)
+        }
+        edited.amount = amount
+        edited.currency = currency
+        return inHome(edited)
     }
 
     func fromHome(_ amount: Double, to currency: Currency) -> Double {
@@ -1385,7 +1405,53 @@ final class TripStore: ObservableObject {
     }
 
     func inLocal(_ expense: Expense) -> Double {
-        inLocal(expense.amount, from: expense.currency)
+        rates.snapshot.convert(expense, to: localCurrency)
+    }
+
+    // MARK: The rate on a line
+
+    /// What a line written now records: its own currency, home, and every one
+    /// the itinerary spends, since "by country" and the day totals convert
+    /// into those.
+    private func lineRate(for currency: Currency, from snapshot: RateSnapshot? = nil) -> LineRate? {
+        (snapshot ?? rates.snapshot).lineRate(for: currency, and: [homeCurrency] + tripCurrencies)
+    }
+
+    /// Gives every line without a rate the one the phone has now.
+    ///
+    /// For a ledger older than `Expense.rate`, and for lines written before
+    /// the first live table arrived. Later than the day it was spent, and the
+    /// spreadsheet's "Rate from" says so; the alternative is a figure that
+    /// never stops moving. `updatedAt` stays put, as in the other backfills:
+    /// this must not win against a real edit.
+    ///
+    /// - Parameter snapshot: the table that just arrived. `@Published` sends
+    ///   before it sets, so `rates.snapshot` is still the old one then.
+    func backfillLineRates(from snapshot: RateSnapshot? = nil) {
+        guard isLive, expenses.contains(where: { $0.rate == nil }) else { return }
+        let filled = expenses.map { line in
+            guard line.rate == nil else { return line }
+            var line = line
+            line.rate = lineRate(for: line.currency, from: snapshot)
+            return line
+        }
+        if filled != expenses { expenses = filled }
+    }
+
+    /// Whether converting a line into these uses only what it recorded.
+    func isAtOwnRate(_ line: Expense, into currencies: [Currency]) -> Bool {
+        currencies.allSatisfy { $0 == line.currency || (line.rate?.knows(line.currency) == true && line.rate?.knows($0) == true) }
+    }
+
+    /// The words under a figure made of ledger lines. "at each line's own
+    /// rate" once every converted one has recorded it; the age of today's
+    /// rates while any still moves with them, or when nothing was converted.
+    func rateNote(for lines: [Expense], into currencies: [Currency]) -> String {
+        let converted = lines.filter { line in currencies.contains { $0 != line.currency } }
+        guard !converted.isEmpty, converted.allSatisfy({ isAtOwnRate($0, into: currencies) }) else {
+            return rates.disclaimer
+        }
+        return converted.count == 1 ? "at the rate saved with it" : "at each line's own rate"
     }
 
     func homeText(_ amount: Double) -> String { homeCurrency.format(amount) }
@@ -1840,7 +1906,7 @@ final class TripStore: ObservableObject {
     /// used to filter on `currency == ` the country's, so a card payment made
     /// in euros in Thailand counted towards the trip and towards nowhere —
     /// "by country" didn't add up to the total above it, with nothing on
-    /// screen to say why. The other currencies come in through today's rate,
+    /// screen to say why. The other currencies come in at each line's rate,
     /// and `converted` says so, for the reason `spentTodayIsConverted` does.
     func spent(inCountry country: String) -> (local: Double, currency: Currency, converted: Bool)? {
         // The currency belongs to the country, not to one crossing of it. Two
@@ -1851,7 +1917,7 @@ final class TripStore: ObservableObject {
         // case short-circuits, so this costs nothing on an ordinary trip.
         let lines = spending.filter { self.country(of: $0) == country }
         guard !lines.isEmpty else { return nil }
-        let total = lines.reduce(0) { $0 + rates.snapshot.convert($1.amount, from: $1.currency, to: currency) }
+        let total = lines.reduce(0) { $0 + rates.snapshot.convert($1, to: currency) }
         return (total, currency, lines.contains { $0.currency != currency })
     }
 
@@ -1894,13 +1960,14 @@ final class TripStore: ObservableObject {
         spending.filter { $0.currency == currency && $0.shareOwedByOther > 0 && $0.payer != .both }.count
     }
 
-    /// The part of the balance that came from bills paid in one currency,
-    /// expressed back in that currency.
+    /// The part of the balance that came from bills paid in one currency, in
+    /// that currency. No rate in it: it went into home money and back, which
+    /// only cancelled while both ways used today's, and half of a ฿1,000 bill
+    /// is ฿500 whatever the baht has done since.
     func balance(in currency: Currency) -> Double {
-        let home = expenses.live
+        expenses.live
             .filter { $0.currency == currency }
-            .reduce(0) { $0 + inHome($1) * $1.balanceFactor }
-        return fromHome(home, to: currency)
+            .reduce(0) { $0 + $1.amount * $1.balanceFactor }
     }
 
     /// Positive: slot two owes slot one. Negative: the other way.
@@ -1915,15 +1982,22 @@ final class TripStore: ObservableObject {
     func add(_ expense: Expense) {
         var line = expense
         line.updatedAt = now
+        if line.rate == nil { line.rate = lineRate(for: line.currency) }
         expenses.append(line)
     }
 
     /// Replaces a line in place, keeping its id so the other phone reads this as
     /// an edit rather than as a second expense.
+    ///
+    /// The rate stays the one it was written down at: fixing a typo on day 40
+    /// doesn't change what day 3 cost. Only a currency that rate never knew
+    /// takes a new one.
     func update(_ expense: Expense) {
         guard let index = expenses.firstIndex(where: { $0.id == expense.id }) else { return }
         var line = expense
         line.updatedAt = now
+        let recorded = expenses[index].rate
+        line.rate = recorded?.knows(line.currency) == true ? recorded : lineRate(for: line.currency)
         expenses[index] = line
     }
 
@@ -1992,7 +2066,7 @@ final class TripStore: ObservableObject {
         let lines = ledger.filter { $0.kind == .spend && dayNumber(for: $0.date) == day }
         guard !lines.isEmpty else { return nil }
         let money = leg(forDay: day)?.currency ?? homeCurrency
-        let total = lines.reduce(0) { $0 + rates.snapshot.convert($1.amount, from: $1.currency, to: money) }
+        let total = lines.reduce(0) { $0 + rates.snapshot.convert($1, to: money) }
         return lines.contains { $0.currency != money }
             ? "≈\(money.formatRounded(total))"
             : money.format(total)
@@ -2199,9 +2273,31 @@ final class TripStore: ObservableObject {
         settlements.live.filter(\.isPending).max { $0.proposedAt < $1.proposedAt }
     }
 
-    /// True when the pending proposal is waiting on *this* phone.
+    /// True when the pending proposal is waiting on *this* phone. Never the
+    /// observer's, whose `role` is only the letter box's address.
     var settlementNeedsMyConfirmation: Bool {
-        pendingSettlement.map { $0.awaiting == role } ?? false
+        guard isLive, !isObserver else { return false }
+        return pendingSettlement.map { $0.awaiting == role } ?? false
+    }
+
+    /// Today's panel when the other one is waiting for an answer: "Lynn wants
+    /// to settle ฿1,240". Nil with nothing waiting, or with no ledger.
+    ///
+    /// The proposal arrived with a sync round and sat on a screen behind a
+    /// button on Money, so the only way to learn of it was to be told aloud.
+    var settlementAsk: String? {
+        guard features.sharedLedger, settlementNeedsMyConfirmation, let proposal = pendingSettlement else { return nil }
+        return "\(name(for: proposal.proposedBy)) wants to settle \(proposal.paidIn.format(proposal.amountPaid))"
+    }
+
+    /// The line under "Between you" while a settlement is pending, whichever
+    /// of them it waits on.
+    var settlementStanding: String? {
+        guard isLive, !isObserver, let proposal = pendingSettlement else { return nil }
+        let money = proposal.paidIn.format(proposal.amountPaid)
+        return proposal.awaiting == role
+            ? "\(name(for: proposal.proposedBy)) asked to settle \(money). It's waiting on you."
+            : "You asked to settle \(money). It's waiting on \(name(for: proposal.awaiting))."
     }
 
     @discardableResult
@@ -2218,6 +2314,7 @@ final class TripStore: ObservableObject {
             note: note,
             country: countryNow,
             proposedAt: now,
+            rate: lineRate(for: paidIn),
             updatedAt: now
         )
         settlements.append(proposal)
@@ -2269,6 +2366,17 @@ final class TripStore: ObservableObject {
         return list
     }
 
+    /// The words before the age of today's rates on Settle up. The net is the
+    /// lines at their own rates; only the cash handed over is at today's.
+    var settleRatePrefix: String {
+        let shared = expenses.live.filter(balanceMoves)
+        guard shared.contains(where: { $0.currency != homeCurrency }),
+              shared.allSatisfy({ isAtOwnRate($0, into: [homeCurrency]) }) else { return "netted at today's rates" }
+        return localCurrency == homeCurrency
+            ? "each line at its own rate"
+            : "each line at its own rate, cash at today's"
+    }
+
     private func balanceMoves(_ line: Expense) -> Bool {
         line.kind == .transfer || (line.shareOwedByOther > 0 && line.payer != .both)
     }
@@ -2313,9 +2421,11 @@ final class TripStore: ObservableObject {
                 // `SettlementProposal`.
                 country: proposal.country,
                 kind: .transfer,
+                rate: proposal.rate,
                 updatedAt: proposal.updatedAt
             ))
         }
+        backfillLineRates()
     }
 
     // MARK: - Letters
@@ -4257,6 +4367,7 @@ final class TripStore: ObservableObject {
             line.id = UUID()
             line.date = date
             line.updatedAt = now
+            if line.rate == nil { line.rate = lineRate(for: line.currency) }
             line.note = count > 1 ? "\(expense.note) · night \(night + 1) of \(count)" : expense.note
             expenses.append(line)
             written.append(line)
@@ -4740,7 +4851,7 @@ final class TripStore: ObservableObject {
         // An archived trip is cold storage. Skipping it keeps a sync round to
         // one trip rather than a fan-out over the whole shelf.
         guard isLive else { return }
-        guard let merged = await sync.sync(local: payload, as: role) else { return }
+        guard let merged = await sync.sync(local: payload, as: role, isObserver: isObserver) else { return }
         apply(merged)
     }
 

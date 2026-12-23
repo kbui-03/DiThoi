@@ -541,6 +541,10 @@ struct Expense: Identifiable, Codable, Hashable {
     /// Nil means "nobody has disagreed with the guess". Set means a traveller
     /// corrected it, and inference must leave it alone from then on.
     var correctedCategory: SpendCategory?
+    /// What the money was worth when this was written down. Nil until the
+    /// phone has a live rate to write (`TripStore.backfillLineRates`); a nil
+    /// line converts at today's.
+    var rate: LineRate?
     var updatedAt: Date = .distantPast
     var deletedAt: Date?
 
@@ -582,8 +586,7 @@ struct Expense: Identifiable, Codable, Hashable {
     /// Multiply by this line's value in the home currency to get how much it
     /// moves the balance. Positive means slot two ends up owing slot one.
     ///
-    /// Rate-free: conversion needs today's rates, which live in `RatesService`,
-    /// so the store does that half.
+    /// Rate-free: the conversion is `RateSnapshot.convert(_:to:)`'s half.
     var balanceFactor: Double {
         let direction: Double
         switch payer {
@@ -613,7 +616,7 @@ struct Expense: Identifiable, Codable, Hashable {
     init(id: UUID = UUID(), date: Date, amount: Double, currency: Currency,
          payer: Payer, split: Split, note: String, country: String,
          kind: ExpenseKind = .spend, customShare: Double = 0.5,
-         correctedCategory: SpendCategory? = nil,
+         correctedCategory: SpendCategory? = nil, rate: LineRate? = nil,
          updatedAt: Date? = nil, deletedAt: Date? = nil) {
         self.id = id
         self.date = date
@@ -626,6 +629,7 @@ struct Expense: Identifiable, Codable, Hashable {
         self.kind = kind
         self.customShare = customShare
         self.correctedCategory = correctedCategory
+        self.rate = rate
         // A line written now beats one written before it, and seeded lines
         // default to when they were spent.
         self.updatedAt = updatedAt ?? date
@@ -645,12 +649,59 @@ struct Expense: Identifiable, Codable, Hashable {
         kind = try container.decodeIfPresent(ExpenseKind.self, forKey: .kind) ?? .spend
         customShare = try container.decodeIfPresent(Double.self, forKey: .customShare) ?? 0.5
         correctedCategory = try container.decodeIfPresent(SpendCategory.self, forKey: .correctedCategory)
+        // `try?`: a rate that won't read costs the line its rate, never the
+        // whole trip its ledger.
+        rate = (try? container.decodeIfPresent(LineRate.self, forKey: .rate)) ?? nil
         updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? date
         deletedAt = try container.decodeIfPresent(Date.self, forKey: .deletedAt)
     }
 }
 
 extension Expense: SyncableRecord {}
+
+/// The rates a ledger line was written down at.
+///
+/// A few currencies rather than the whole table: the line's own, home, and the
+/// itinerary's, which is every one a screen converts it into. Units per euro,
+/// like `RateSnapshot`, so any two of them convert without a third.
+struct LineRate: Codable, Hashable {
+    var perEuro: [String: Double]
+    /// When the rates were true, not when the line was spent. A real date and
+    /// not a trip day, so moving the start leaves it alone.
+    var asOf: Date
+
+    func knows(_ currency: Currency) -> Bool { (perEuro[currency.code] ?? 0) > 0 }
+
+    /// Which of two recorded rates a merge keeps: the one nearest the day it
+    /// was spent, then a rule that lands the same way on both phones.
+    fileprivate func isKept(over other: LineRate) -> Bool {
+        if asOf != other.asOf { return asOf < other.asOf }
+        if perEuro.count != other.perEuro.count { return perEuro.count > other.perEuro.count }
+        return perEuro.keys.sorted().joined() < other.perEuro.keys.sorted().joined()
+    }
+}
+
+extension Array where Element == Expense {
+    /// The ordinary merge, except that a recorded rate is never lost.
+    ///
+    /// Filling in a rate isn't an edit and doesn't move `updatedAt`, so two
+    /// phones can fill the same line differently and tie; and an edit made on
+    /// a phone with no rate yet would win with none. The earliest one that
+    /// knows the winning line's currency is kept, on both phones.
+    func mergedKeepingRates(with other: [Expense]) -> [Expense] {
+        let recorded = Dictionary(grouping: (self + other).filter { $0.rate != nil }, by: \.id)
+        return merged(with: other).map { winner in
+            var line = winner
+            for rate in (recorded[winner.id] ?? []).compactMap(\.rate) where rate.knows(winner.currency) {
+                guard let kept = line.rate, kept.knows(winner.currency), !rate.isKept(over: kept) else {
+                    line.rate = rate
+                    continue
+                }
+            }
+            return line
+        }
+    }
+}
 
 // MARK: - Itinerary
 

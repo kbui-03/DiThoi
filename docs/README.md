@@ -180,7 +180,8 @@ Each of these has a full section in [architecture.md](architecture.md).
 
 - **Rates** (§3.3, `Model/Rates.swift`). Fetched opportunistically from two
   free, keyless endpoints, cached, and checked for plausibility against a table
-  shipped with the app. Every converted figure carries its age in a `RateStamp`.
+  shipped with the app. A ledger line keeps the rate it was written down at;
+  any other converted figure carries its rate's age in a `RateStamp`.
   This is the one place the app touches the network, and it works having never
   once succeeded.
 - **Two phones** (§3.4). Money, the plan, the trail, the meeting point, the
@@ -220,7 +221,7 @@ built app rather than the setting:
 
 What is built, what has never run and what is known to be wrong are in
 [CHANGELOG.md](CHANGELOG.md). From the repository root, the model checks run
-without a simulator — 1,799 assertions over the trip maths, the date shifting,
+without a simulator — 1,841 assertions over the trip maths, the date shifting,
 rates, settlement, letter gating and sealing, the book's arithmetic and type
 fitting, the shelf, the vault's key handling, and two stores converging through
 one loopback box:

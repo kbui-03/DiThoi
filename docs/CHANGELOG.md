@@ -53,6 +53,15 @@ and move its line into Added / Changed / Fixed under a v1.1 release heading.
   the rest of the forty. A layover in Singapore or dollars in Cambodia can be
   written down, and once one has been, its chip stays (`expenseCurrencies`).
   The chips wrap instead of squeezing.
+- **The other phone is told a settlement is waiting.** The next time it syncs,
+  a banner says "Lynn wants to settle ฿1,240", Today has a panel for it until
+  it's answered, and Money says whose answer it is waiting on, with "Answer" on
+  the button. The one who asked hears "agreed" or "called off". Never the
+  observer. It needs sync, so it has only run between two stores in the checks,
+  and a phone with the app closed still hears nothing until it's opened.
+- **From "Spent today" to the day's lines.** "see today" under the figure, once
+  something has been spent, opens the ledger at today. "All" and the countries
+  are a chip away.
 
 ### Changed
 
@@ -62,6 +71,13 @@ and move its line into Added / Changed / Fixed under a v1.1 release heading.
 
 ### Fixed
 
+- **What day 3 cost changed on day 40.** Every converted figure was worked out
+  at today's rate. A line keeps the rate it was written down at now
+  (`Expense.rate`), through edits, merges and settling, so the totals, "by
+  country", the book's footers and the CSV stop moving, and a settled tab stays
+  settled when the baht moves. Lines already in the ledger take the first live
+  rate this version sees. The CSV has "Rate per 1 EUR" and "Rate from" columns,
+  because a backdated or older line's rate is from a later day than its own.
 - **A trip that wouldn't open lost its photos and scans.** The app refused to
   write over the file, and then the tidy-up on the next foreground deleted
   everything the file pointed at. The tidy-up waits until every trip on the
@@ -175,6 +191,9 @@ and move its line into Added / Changed / Fixed under a v1.1 release heading.
   rate checks ran four times for each of 42 currencies and are three now, each
   naming the currencies that fail, and the exact repeats are gone. How to write
   one that can fail is in [architecture.md](architecture.md) §6.1.
+- **1,841 with the Money fixes.** Six of the new rules were broken on purpose.
+  Two breaks got through, so the rate kept through a real sync round and through a slow
+  answer to a settlement have their own checks.
 
 ## [v1.1] — to-do
 
@@ -203,17 +222,6 @@ Items carried over from the v1 known issues say so.
   trail and Papers with their helper lines gone. The Today fixes are shot at
   the default size only (`v11-today-*`, `v11-meetingpoint-*`): the countdown
   and the picker's two lists still want an AX pass.
-
-### Money
-
-- [ ] **Should · (carried over)** The rates are today's, so the CSV's home
-  column and every converted figure move with the rate instead of recording
-  what a line cost the day it was spent. Store the rate on the line at save.
-- [ ] **Should · (carried over)** With sync on, nothing tells the other phone
-  a settlement is waiting; "Check for X's answer" only looks again.
-- [ ] **Nice · From Today's "Spent today" to the day's lines.** The figure
-  only adds; holding it (or a "see today" under it) could open the ledger
-  filtered to today.
 
 ### Book
 

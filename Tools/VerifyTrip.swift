@@ -243,17 +243,19 @@ struct Verify {
         store.budget = 8_000
 
         print("— rates drive the totals —")
-        let before = store.spentHome
+        // A copy, because the first live rates are written onto its lines for
+        // good, and the rest of this store's life is priced at the shipped ones.
+        let priced = TripStore(storeKey: nil, snapshot: store.snapshot, ritual: SilentRitualScheduler())
+        let before = priced.spentHome
         // A stronger baht means the same bills cost more euros.
-        store.rates.applyForTesting(RateSnapshot(
+        priced.rates.applyForTesting(RateSnapshot(
             perEuro: ["EUR": 1, "USD": 1.138, "GBP": 0.854, "THB": RateSnapshot.builtIn.perEuro(.thb) / 2, "VND": 29_900, "KRW": 1_666],
             updatedAt: Date(), source: .live))
-        check("halving the rate doubles the euro total", near(store.spentHome, before * 2, 0.5),
-              "\(Int(before)) -> \(Int(store.spentHome))")
+        check("halving the rate doubles the euro total", near(priced.spentHome, before * 2, 0.5),
+              "\(Int(before)) -> \(Int(priced.spentHome))")
         check("live disclaimer names an age",
-              store.rates.disclaimer.contains("updated") || store.rates.disclaimer.contains("cached"),
-              "got '\(store.rates.disclaimer)'")
-        store.rates.applyForTesting(.builtIn)
+              priced.rates.disclaimer.contains("updated") || priced.rates.disclaimer.contains("cached"),
+              "got '\(priced.rates.disclaimer)'")
 
         print("— moving the dates —")
         let newStart = Calendar.trip.date(byAdding: .day, value: 30, to: store.start)!
@@ -9077,7 +9079,6 @@ struct Verify {
             let rows = exporting.ledgerCSV.components(separatedBy: "\r\n").filter { !$0.isEmpty }
             check("one row a live line, and a header", rows.count == exporting.expenses.live.count + 1,
                   "\(rows.count) rows")
-            check("the home column says which rate", rows.first?.contains("EUR at today's rate") == true)
             check("oldest first", rows.dropFirst().first?.contains("\"Guesthouse, Bangkok\"") == true,
                   rows.dropFirst().first ?? "nil")
             check("a deleted line isn't in it", !rows.contains { $0.contains(gone.note) })
@@ -9097,6 +9098,243 @@ struct Verify {
             check("and is what was built",
                   written.flatMap { try? String(contentsOf: $0, encoding: .utf8) } == exporting.ledgerCSV)
             Storage.clearExports()
+        }
+
+        print("— a line keeps the rate it was written down at —")
+        do {
+            func rates(baht: Double, day: TimeInterval) -> RateSnapshot {
+                var table = RateSnapshot.builtIn.perEuro
+                table["THB"] = baht
+                return RateSnapshot(perEuro: table, updatedAt: Date(timeIntervalSince1970: day * 86_400), source: .live)
+            }
+            func trip(_ clear: Bool = true) -> TripStore {
+                var snapshot = CheckTrip.snapshot()
+                if clear { snapshot.expenses = [] }
+                return TripStore(storeKey: nil, snapshot: snapshot, ritual: SilentRitualScheduler())
+            }
+            func dinner(_ store: TripStore, _ amount: Double = 1_000, _ currency: Currency = .thb) -> Expense {
+                Expense(date: store.now, amount: amount, currency: currency, payer: .one,
+                        split: .evenly, note: "Dinner", country: "Thailand")
+            }
+
+            let kept = trip()
+            kept.rates.applyForTesting(rates(baht: 40, day: 20_000))
+            kept.add(dinner(kept))
+            check("฿1,000 at 40 is €25", near(kept.spentHome, 25), "\(kept.spentHome)")
+            kept.rates.applyForTesting(rates(baht: 50, day: 20_010))
+            check("and still €25 when the baht has moved", near(kept.spentHome, 25), "\(kept.spentHome)")
+            check("while a new amount is priced at today's", near(kept.inHome(1_000, from: .thb), 20))
+            kept.add(dinner(kept))
+            check("and a new line at its own", near(kept.spentHome, 45), "\(kept.spentHome)")
+            check("the balance too", near(kept.netBalanceHome, 22.5), "\(kept.netBalanceHome)")
+            check("half of two ฿1,000 bills is ฿1,000, whatever either was worth",
+                  near(kept.balance(in: .thb), 1_000), "\(kept.balance(in: .thb))")
+            check("the words under it stop claiming today's rates",
+                  kept.rateNote(for: kept.spending, into: [.eur]) == "at each line's own rate"
+                      && kept.settleRatePrefix.hasPrefix("each line at its own rate"),
+                  kept.rateNote(for: kept.spending, into: [.eur]) + " / " + kept.settleRatePrefix)
+            check("and a day in one currency keeps the rates' age",
+                  kept.rateNote(for: kept.spending, into: [.thb]) == kept.rates.disclaimer)
+
+            // By country goes the other way, home money into baht.
+            let card = trip()
+            card.rates.applyForTesting(rates(baht: 40, day: 20_000))
+            card.add(dinner(card, 10, .eur))
+            card.rates.applyForTesting(rates(baht: 50, day: 20_010))
+            check("a card payment keeps its baht in the country's total",
+                  near(card.spent(inCountry: "Thailand")?.local ?? 0, 400),
+                  "\(card.spent(inCountry: "Thailand")?.local ?? -1)")
+            check("and in the day's", card.ledgerTotal(forDay: card.dayNumber(for: card.now)) == "≈฿400"
+                      && card.dayFacts(forDay: card.dayNumber(for: card.now)).spent == 400,
+                  card.ledgerTotal(forDay: card.dayNumber(for: card.now)) ?? "nil")
+
+            // An edit is not a new purchase.
+            var typo = kept.expenses[0]
+            typo.amount = 2_000
+            typo.rate = nil      // what the sheet hands over
+            check("the sheet prices an edit at the line's rate",
+                  near(kept.inHome(2_000, from: .thb, editing: kept.expenses[0]), 50))
+            kept.update(typo)
+            check("and saving agrees with it", near(kept.inHome(kept.expenses[0]), 50), "\(kept.inHome(kept.expenses[0]))")
+            typo.currency = .sgd
+            typo.amount = 14.9
+            kept.update(typo)
+            check("a currency its rate never knew takes a new one",
+                  kept.expenses[0].rate?.knows(.sgd) == true && near(kept.inHome(kept.expenses[0]), 10),
+                  "\(kept.inHome(kept.expenses[0]))")
+
+            let nights = trip()
+            nights.rates.applyForTesting(rates(baht: 40, day: 20_000))
+            nights.addRepeating(dinner(nights), nights: 3)
+            check("every night of a stay has one", nights.expenses.count == 3
+                      && nights.expenses.allSatisfy { $0.rate?.knows(.thb) == true })
+
+            // Nothing true to write down yet.
+            let early = trip()
+            early.add(dinner(early))
+            check("the shipped rates are never written on a line", early.expenses[0].rate == nil)
+            let written = early.expenses[0].updatedAt
+            early.rates.applyForTesting(rates(baht: 40, day: 20_000))
+            check("the first live ones are", near(early.spentHome, 25)
+                      && early.expenses[0].rate?.asOf == Date(timeIntervalSince1970: 20_000 * 86_400))
+            check("without counting as an edit", early.expenses[0].updatedAt == written)
+            early.rates.applyForTesting(rates(baht: 50, day: 20_010))
+            check("and only the first", near(early.spentHome, 25), "\(early.spentHome)")
+
+            // Home changed since: the part the line never recorded is today's.
+            early.homeCurrency = .jpy
+            check("a home currency the line never knew converts from its euros",
+                  near(early.spentHome, 25 * RateSnapshot.builtIn.perEuro(.jpy), 0.5), "\(early.spentHome)")
+
+            // Settling, with the rate moving under it.
+            let settling = trip()
+            settling.rates.applyForTesting(rates(baht: 40, day: 20_000))
+            settling.add(dinner(settling))
+            settling.add(dinner(settling, 30, .eur))
+            settling.rates.applyForTesting(rates(baht: 50, day: 20_010))
+            settling.settleTogether(note: "Settled in cash", in: .thb)
+            check("a tab with two currencies in it settles to nothing", near(settling.netBalanceHome, 0),
+                  "\(settling.netBalanceHome)")
+            settling.rates.applyForTesting(rates(baht: 30, day: 20_020))
+            check("and stays settled when the baht moves", near(settling.netBalanceHome, 0),
+                  "\(settling.netBalanceHome)")
+
+            // Asked at 40, agreed at 50. The transfer is worth what they agreed.
+            let slow = trip()
+            slow.rates.applyForTesting(rates(baht: 40, day: 20_000))
+            slow.add(dinner(slow, 60, .eur))
+            let asked = slow.proposeSettlement(note: "Settled in cash", in: .thb)!
+            slow.rates.applyForTesting(rates(baht: 50, day: 20_010))
+            slow.confirmSettlement(asked.id, inPerson: true)
+            check("the baht moving between asking and agreeing leaves nothing owed",
+                  near(slow.netBalanceHome, 0) && near(asked.amountPaid, 1_200), "\(slow.netBalanceHome)")
+
+            print("— and the merge doesn't lose it —")
+            let older = LineRate(perEuro: ["EUR": 1, "THB": 40], asOf: Date(timeIntervalSince1970: 1_000))
+            let newer = LineRate(perEuro: ["EUR": 1, "THB": 50], asOf: Date(timeIntervalSince1970: 2_000))
+            var mine = dinner(kept)
+            var theirs = mine
+            (mine.rate, theirs.rate) = (newer, older)
+            check("two phones that filled one line differently agree, on the earlier",
+                  [mine].mergedKeepingRates(with: [theirs]).first?.rate == older
+                      && [theirs].mergedKeepingRates(with: [mine]).first?.rate == older)
+            theirs.rate = nil
+            theirs.note = "Dinner by the river"
+            theirs.updatedAt = mine.updatedAt.addingTimeInterval(60)
+            let edited = [mine].mergedKeepingRates(with: [theirs]).first
+            check("an edit from a phone with no rate wins, and keeps the rate",
+                  edited?.note == "Dinner by the river" && edited?.rate == newer)
+            // Through the sync itself, not only the rule.
+            let here = trip(), there = TripStore(storeKey: nil, snapshot: here.snapshot, ritual: SilentRitualScheduler())
+            here.expenses = [mine]
+            there.expenses = [theirs]
+            check("and a sync round is what does it",
+                  SyncMerge.merge(local: there.payload, remote: here.payload, as: .two).payload.expenses.first?.rate == newer)
+            theirs.currency = .sgd
+            check("but not one for another currency",
+                  [mine].mergedKeepingRates(with: [theirs]).first?.rate == nil)
+
+            print("— and an old or broken ledger still opens —")
+            mine.rate = newer
+            if let data = try? JSONEncoder().encode(mine),
+               var json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                func reopened(_ json: [String: Any]) -> Expense? {
+                    (try? JSONSerialization.data(withJSONObject: json))
+                        .flatMap { try? JSONDecoder().decode(Expense.self, from: $0) }
+                }
+                check("the rate survives being saved", reopened(json)?.rate == newer)
+                json["rate"] = "forty"
+                check("a rate that won't read costs only the rate",
+                      reopened(json)?.amount == 1_000 && reopened(json)?.rate == nil)
+                json.removeValue(forKey: "rate")
+                check("and a line from before has none", reopened(json)?.amount == 1_000 && reopened(json)?.rate == nil)
+            } else {
+                check("the rate survives being saved", false, "couldn't encode")
+            }
+
+            print("— the spreadsheet has the rate and its day —")
+            let sheet = trip()
+            sheet.rates.applyForTesting(rates(baht: 40, day: 20_000))
+            sheet.add(dinner(sheet))
+            sheet.add(dinner(sheet, 30, .eur))
+            sheet.rates.applyForTesting(rates(baht: 50, day: 20_010))
+            let rows = sheet.ledgerCSV.components(separatedBy: "\r\n")
+            let day = Date(timeIntervalSince1970: 20_000 * 86_400).text("yyyy-MM-dd")
+            check("the headings name both", rows[0].contains(",EUR,Rate per 1 EUR,Rate from,"), rows[0])
+            check("a baht line at its own", rows.contains { $0.contains(",1000,THB,25.00,40.0000,\(day),") },
+                  rows.joined(separator: " | "))
+            check("a euro line with neither", rows.contains { $0.contains(",30.00,EUR,30.00,,,") },
+                  rows.joined(separator: " | "))
+            let shipped = trip()
+            shipped.add(dinner(shipped))
+            check("and the shipped rates say so", shipped.ledgerCSV.contains(",built-in,"))
+        }
+
+        print("— the other phone is told a settlement is waiting —")
+        do {
+            let fixture = CheckTrip.snapshot()
+            func phone(_ slot: Traveller, observer: Bool = false) -> TripStore {
+                var snapshot = fixture
+                if observer { snapshot.participant = .writer }
+                let box = LoopbackSyncTransport(named: "checks-settling")
+                box.latency = .zero
+                let store = TripStore(storeKey: nil, snapshot: snapshot, sync: SyncCoordinator(transport: box),
+                                      ritual: SilentRitualScheduler())
+                store.role = slot
+                return store
+            }
+            let clean = LoopbackSyncTransport(named: "checks-settling")
+            clean.erase()
+            let asking = phone(.one), asked = phone(.two), home = phone(.two, observer: true)
+            func told(_ store: TripStore) -> [String] { store.sync.notices.map(\.text) }
+
+            await asking.syncNow()
+            await asked.syncNow()
+            check("nothing waiting, nothing said", asked.settlementAsk == nil && asked.settlementStanding == nil
+                      && told(asked).isEmpty, "\(told(asked))")
+
+            let proposal = asking.proposeSettlement(note: "Settled in cash", in: .thb)!
+            let money = Currency.thb.format(proposal.amountPaid)
+            let name = asking.name(for: .one)
+            await asking.syncNow()
+            check("the one who asked isn't told", told(asking).isEmpty && asking.settlementAsk == nil
+                      && asking.settlementStanding == "You asked to settle \(money). It's waiting on \(asking.name(for: .two)).",
+                  asking.settlementStanding ?? "nil")
+            await asked.syncNow()
+            check("the other one is", told(asked) == ["\(name) wants to settle \(money). It clears when you agree, on Money."],
+                  "\(told(asked))")
+            check("and Today and Money go on saying so", asked.settlementAsk == "\(name) wants to settle \(money)"
+                      && asked.settlementStanding == "\(name) asked to settle \(money). It's waiting on you.",
+                  asked.settlementAsk ?? "nil")
+            await asked.syncNow()
+            check("the banner once", told(asked).count == 1, "\(told(asked))")
+            await home.syncNow()
+            check("never the observer", told(home).isEmpty && home.settlementAsk == nil && home.settlementStanding == nil
+                      && home.pendingSettlement != nil, "\(told(home))")
+
+            asked.features.sharedLedger = false
+            check("nor a trip with no ledger", asked.settlementAsk == nil)
+            asked.features.sharedLedger = true
+
+            asked.confirmSettlement(proposal.id)
+            await asked.syncNow()
+            await asking.syncNow()
+            check("and the first hears the answer",
+                  told(asking) == ["\(asking.name(for: .two)) agreed. \(money) is settled."], "\(told(asking))")
+            check("with nothing left waiting", asked.settlementAsk == nil && asking.settlementStanding == nil)
+
+            asking.sync.dismissAllNotices()
+            asking.add(Expense(date: asking.now, amount: 800, currency: .thb, payer: .one, split: .evenly,
+                               note: "Again", country: "Thailand"))
+            let second = asking.proposeSettlement(note: "Written off")!
+            await asking.syncNow()
+            await asked.syncNow()
+            asked.cancelSettlement(second.id)
+            await asked.syncNow()
+            await asking.syncNow()
+            check("a no is said as well", told(asking).count == 1 && told(asking)[0].contains("called off settling"),
+                  "\(told(asking))")
+            clean.erase()
         }
 
         print("— a reset names the keys the app uses —")

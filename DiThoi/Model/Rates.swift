@@ -81,6 +81,33 @@ struct RateSnapshot: Codable, Equatable {
         return euros * perEuro(to)
     }
 
+    /// A ledger line in another currency, at the rate it was written down at.
+    ///
+    /// Every converted figure used to move with today's rate, so what day 3
+    /// cost changed on day 40. A currency the line didn't record — home
+    /// changed since, say — is the one part taken from today.
+    func convert(_ line: Expense, to currency: Currency) -> Double {
+        guard line.currency != currency else { return line.amount }
+        guard let rate = line.rate, let own = rate.perEuro[line.currency.code], own > 0 else {
+            return convert(line.amount, from: line.currency, to: currency)
+        }
+        let recorded = rate.knows(currency) ? rate.perEuro[currency.code] : nil
+        return line.amount / own * (recorded ?? perEuro(currency))
+    }
+
+    /// What to write on a line in `currency`, with whichever of `others` the
+    /// table has. Nil while the only rates are the ones the app shipped with:
+    /// recording those would fix a line at a figure that was never true.
+    func lineRate(for currency: Currency, and others: [Currency]) -> LineRate? {
+        guard source == .live, let updatedAt else { return nil }
+        var kept: [String: Double] = [:]
+        for each in [currency] + others {
+            if let rate = perEuro[each.code], rate > 0 { kept[each.code] = rate }
+        }
+        guard kept[currency.code] != nil else { return nil }
+        return LineRate(perEuro: kept, asOf: updatedAt)
+    }
+
     /// "1 EUR = 38.348 THB"
     func line(for currency: Currency) -> String {
         let rate = perEuro(currency)

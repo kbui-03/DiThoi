@@ -523,11 +523,44 @@ ratesObserver = rates.objectWillChange.sink { [weak self] _ in
 Views observe only the store, so a rate arriving mid-session redraws every
 converted figure without any screen subscribing to a second object.
 
+#### A line keeps its rate
+
+Every converted figure went through today's table, so what day 3 cost changed
+on day 40, and a tab settled in two currencies came back a few cents open.
+`Expense.rate` is a `LineRate`: units per euro for the line's own currency, home
+and the itinerary's, and `asOf`, when those rates were true.
+`RateSnapshot.convert(_ line:to:)` is the only way a line is converted.
+`inHome(_ amount:from:)` is for an amount nobody has saved yet.
+
+- **The shipped rates are never written down.** `lineRate(for:and:)` is nil
+  until a live table has reached the phone. A line saved before that converts at
+  whatever the phone has, and takes the first live rate that lands.
+- **`backfillLineRates` fills blanks, and isn't an edit.** It runs when a table
+  arrives, on launch and after a merge, which is also how a ledger older than
+  the field gets its rates: later than the day it was spent, with `asOf` saying
+  so. `updatedAt` stays put, as in the other backfills.
+- **An edit keeps the rate.** Fixing a typo doesn't change what dinner cost. Only
+  a currency the rate never knew takes a new one, and the sheet's "≈" is worked
+  out the same way as saving will (`inHome(_:from:editing:)`).
+- **The merge never loses one.** Two phones can fill the same line differently
+  and tie on `updatedAt`, so `mergedKeepingRates` keeps the earliest that knows
+  the winning line's currency.
+- **The transfer takes the proposal's rate** (`SettlementProposal.rate`), so it is
+  worth exactly `amountHome`, on both phones, however long the answer took.
+- **`balance(in:)` has no rate in it.** It went to home money and back, which
+  cancelled only while both ways used today's.
+
+A home currency changed mid-trip is the one part still taken from today: older
+lines never recorded it, so they go through their euros. A tab settled before
+the change can come back slightly open.
+
 #### The disclaimer is a component
 
 `RateStamp` renders `store.rates.disclaimer` — "rates updated just now",
 "rates cached 9 hours ago", "built-in rates · never updated" — and forces a
-refresh when tapped. It sits under every converted total (Today, Money, Settle
+refresh when tapped. Under a figure made of ledger lines it says "at each line's
+own rate" instead (`rateNote(for:into:)`), because today's age isn't theirs; the
+age comes back while any line still has none. It sits under every converted total (Today, Money, Settle
 up, day detail, new expense). Trip setup shows the long form: each currency's
 rate, the exact timestamp, and a manual refresh.
 
@@ -553,7 +586,7 @@ list, and `DateFormatter` is not cheap.
 ### 3.4 Money
 
 The ledger is `expenses`; everything on the Money tab and the money half of Today
-is derived from it at the freshest rates the phone has. `Expense.balanceFactor`
+is derived from it, each line at its own rate (§3.3). `Expense.balanceFactor`
 (§3.1) is the whole balance calculation.
 
 **"Spent today" counts every expense, converted into the money in hand — and
@@ -669,7 +702,7 @@ phone's habit, not a fact about the trip. The observer is never asked.
 **"By country" counts every line spent there.** `spent(inCountry:)` filtered on
 the country's currency, so a card payment in euros counted towards the trip and
 towards no country, and the rows didn't add up to the headline. It converts the
-other currencies through today's rate and returns `converted`; `spentText` puts
+other currencies at each line's rate and returns `converted`; `spentText` puts
 "≈" in front only then, and `conversionNote` says why without pluralising a
 currency's name ("us dollars"). Settle up's rows are `settleCurrencies` — the
 itinerary's, then any other a shared line was paid in — and `settleCurrencyLine`
@@ -787,6 +820,7 @@ I/O, fully testable.
 | Data | Rule | Why |
 |---|---|---|
 | expenses, stamps, settlements, day plans, show-this cards | union by id, later `updatedAt` wins | append-only in practice, so a union never loses a line; `deletedAt` is a tombstone so a delete can beat a concurrent edit |
+| expenses, on top of that | the earliest recorded rate is kept (`mergedKeepingRates`) | filling one in isn't an edit, so two phones can tie (§3.3) |
 | stamps, on top of that | an earned copy is kept over a later unearned one (`mergedKeepingArrivals`) | one phone stands in Huế at ten, the other skips it or only drags a stop (which renumbers) at five past; later-wins took the arrival back with its letter still open. A removal still wins |
 | settings | whole-document LWW | dates/budget/currency are set together on one screen; a half-and-half result is a trip neither chose |
 | itinerary | whole-document LWW, loser announced | per-segment merge of an ordered list with day offsets produces nonsense |
@@ -819,6 +853,15 @@ is idempotent and asserted to be.
 
 `SettlementProposal.debtor` is stored rather than inferred from `proposedBy` —
 either traveller can raise a settlement regardless of which way the balance runs.
+
+**And the second one is told.** The proposal used to arrive with a round and sit
+behind a button on Money. `SyncMerge.settlementNotices` compares what this phone
+had with what came back: a new proposal waiting on it, or its own agreed to or
+called off. Each is said once, because the next round starts from the merged
+copy. `settlementAsk` is Today's panel and `settlementStanding` Money's line, and
+both stay until it's answered. The observer syncs under a traveller's `role`, so
+the merge takes `isObserver` and `settlementNeedsMyConfirmation` asks it too.
+There is no push: a phone with the app closed learns of it when it next opens.
 
 #### Transport
 
@@ -1114,8 +1157,8 @@ travels with the file.
 `Storage.exportDirectory` and writes one file there; `LedgerView` clears it on
 share completion and the app on `.background`. A field that starts with `=`, `+`,
 `-` or `@` gets a leading apostrophe (`LedgerExport.field`), because a note is a
-formula to every spreadsheet that opens it. Home money is at today's rates and
-the column heading says so: the phone keeps no history of rates.
+formula to every spreadsheet that opens it. Home money is each line at its own
+rate (§3.3), with the rate and the day it is from in the next two columns.
 
 **A moment's photograph must be walked by `referencedPhotoIDs` in both halves** —
 the live trip *and* every shelved snapshot. `pruneOrphanedPhotos()` runs on
@@ -2083,6 +2126,11 @@ that stacks above the accessibility threshold, the `CallTileRow` trick — `Mono
 is uncapped there and "SPENT TODAY" already wraps on its own at AX5, so a verb
 beside it on one line is "POLIC / E" waiting to happen.
 
+**"see today" is the way from the figure to what is in it.** The figure's tap adds,
+so its lines had no door. The link is a sibling below `RateStamp`, drawn only
+once something was spent today, and pushes `LedgerView(day:)` on Today's own
+stack, so back is Today. The day's chip stays when another filter is chosen.
+
 **"Today together" is on every phone, and the letters never take its place.**
 It used to be swapped out for the letter card whenever `lettersVisible`, and
 the card — the "All 12 · 3 open" row with it — drew only once
@@ -2404,7 +2452,7 @@ There is no simulator in CI and no XCTest target. Verification is two things:
 ### 6.1 `./Tools/run-checks.sh`
 
 Compiles everything in `DiThoi/Model/` and `Shared/` plus `Tools/VerifyTrip.swift`
-for **macOS** and runs 1,799 assertions — no simulator; the compile takes a
+for **macOS** and runs 1,841 assertions — no simulator; the compile takes a
 few minutes, the run a few seconds. It
 covers trip shape, rate conversion and round-tripping, budget derivation, the
 date-shift invariants, itinerary reflow after all four edit operations, the
@@ -2480,12 +2528,13 @@ To reach a screen without walking a flow (`#if DEBUG`, out of Release):
 xcrun simctl launch <device> com.lovedones.dithoi -resetTrip -screen money
 ```
 
-87 routes. `readmoment` is a moment opened from the trail (with a photograph
+88 routes. `readmoment` is a moment opened from the trail (with a photograph
 under `-seedJournal`), `placestop` the map that places a stop (Tha Ton, which
 the city list doesn't know), and `archivedtrail` the trail as the shelf opens
 it (`archivedmoney` is the ledger the same way, and with no seeds the empty one).
 `addexpense -note "Guesthouse" -nights 5` types a stay, which is what draws the
-nights stepper, and `-seedLayover` buys breakfast in Singapore dollars, which no
+nights stepper, `-seedSettlement` has the other
+traveller ask to settle up (`-seedSettlementMine`, this one), and `-seedLayover` buys breakfast in Singapore dollars, which no
 seeded stop uses. `-skip CNX,HUE` says they didn't go to those stamps and `-unplaced HUE`
 takes a position away, both after the seeds and both needing
 `-seedItinerary`; `-lastLetter` adds a letter sealed to the last stamp to
@@ -2494,7 +2543,7 @@ scroll view at its end, for what sits below the fold. `trip` is Papers' Trip scr
 `separatedpinned` seed a meeting point pinned at Wat Phra Singh's north gate;
 set the simulator south-west of it (`simctl location <dev> set 18.7840,98.9770`)
 and Separated reads "north-east of you". `separated` with `-seedItinerary` and
-nothing else is the screen with no meeting point. `ledger` is every line (empty without `-seedSpending`), and
+nothing else is the screen with no meeting point. `ledger` is every line (empty without `-seedSpending`), `ledgertoday` the same at today, and
 `editexpense` opens the newest line with cents — `-seedSpending` pays €23.50 by
 card on day 2 — so the point key and an earlier day are on screen. `stampletters` is the stamp screen with two letters opened at
 once (`-seedLetters`). `savedpostcard` is the saved page on a night the book reaches a
@@ -2600,7 +2649,7 @@ Three traps in the routes themselves, all learned the hard way:
   same argument applies to any conditional warning: a route that can only reach
   the quiet branch signs the screen off having never shown the loud one.
 
-133 screenshots — most screens, some at accessibility sizes — are in
+141 screenshots — most screens, some at accessibility sizes — are in
 [Screenshots/](../Screenshots), at the repository root.
 
 **A Simulator window can stop repainting while the device is fine.** After a
