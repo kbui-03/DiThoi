@@ -70,6 +70,12 @@ and move its line into Added / Changed / Fixed under a v1.1 release heading.
 - **From "Spent today" to the day's lines.** "see today" under the figure, once
   something has been spent, opens the ledger at today. "All" and the countries
   are a chip away.
+- **The next country's card before the border.** In the last two days of a
+  country Papers has a second row, "Vietnam · tomorrow", with the plugs, the
+  two sentences and the emergency numbers (`nextCountryCard`). Its numbers are
+  printed but don't dial until they've crossed, and the card says from which
+  day they apply. Today's "Thailand is done" panel has a row to the card of the
+  country they're now in.
 
 ### Changed
 
@@ -83,6 +89,16 @@ and move its line into Added / Changed / Fixed under a v1.1 release heading.
 
 ### Fixed
 
+- **The separated panel on Papers looked tappable and wasn't.** The place is a
+  button now, marked "change" ("pick one" with nothing agreed), and opens the
+  picker Today opens. The copy no longer sends anybody to Today.
+- **"We got separated" worked on a closed trip.** `canStartSeparated` and
+  `startSeparated()` both ask `isLive`, and Papers leaves the whole panel out.
+- **"Go to the Second floor"** (carried over from v1). "the" goes only before a
+  spot written in lower case, so it reads "Go to Second floor", and "the north
+  end" no longer gets a second "the". "By the ticket windows" isn't somewhere
+  to go, so the headline is the place instead. "Which bit of it" stopped
+  capitalising every word.
 - **The copy argued with the book.** The Book tab said "the book skips them",
   the backfill offer "the book closes the gap" and the preview "the book closes
   over them", about nights the book marks with a line. All three say so now
@@ -218,6 +234,8 @@ and move its line into Added / Changed / Fixed under a v1.1 release heading.
   answer to a settlement have their own checks.
 - **1,872 with the Book fixes.** Eleven of the new rules were broken on purpose,
   and every one was caught.
+- **1,901 with the Papers and Separated fixes.** Eleven of the new rules were
+  broken on purpose, and every one was caught.
 
 ## [v1.1] — to-do
 
@@ -246,20 +264,6 @@ Items carried over from the v1 known issues say so.
   trail and Papers with their helper lines gone. The Today fixes are shot at
   the default size only (`v11-today-*`, `v11-meetingpoint-*`): the countdown
   and the picker's two lists still want an AX pass.
-
-### Papers and Separated
-
-- [ ] **Should · The separated panel looks tappable and isn't.** It is an
-  accent-bordered `Panel` whose only way to change the place is "on Today".
-  Add "change" opening the same `MeetingPointPicker`.
-- [ ] **Should · "We got separated" works on a closed trip.** The buttons
-  aren't gated on `store.isLive`.
-- [ ] **Should · (carried over)** A meeting point whose "Which bit of it"
-  starts with a capital reads "Go to the Second floor" on Separated.
-- [ ] **Nice · The next country's card before the border.** Papers only knows
-  `currentCountry`. In the last two days of a country, show the next one's
-  card too (emergency numbers, plugs, two sentences), and link it from Today's
-  "Vietnam is done" panel.
 
 ### Home mode (the observer)
 

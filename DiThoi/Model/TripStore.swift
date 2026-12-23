@@ -738,6 +738,35 @@ final class TripStore: ObservableObject {
     /// and not a corner.
     var countryNow: String { currentLeg?.country ?? "" }
 
+    /// The country after this one, in the last two days before they cross
+    /// into it, when the app has a card for it. `days` is 1 for tomorrow.
+    ///
+    /// Papers only knew `currentCountry`, so Korea's sockets and its emergency
+    /// numbers turned up on the far side of the flight, after the last shop
+    /// that sold the adapter. Extra to the current card, never instead of it:
+    /// Separated still asks for `currentCountry` and nothing else.
+    ///
+    /// Nil before departure, where `dayNumber` is pinned to 1 and the first
+    /// country is the one ahead.
+    var nextCountryCard: (facts: CountryFacts, day: Int, days: Int)? {
+        guard isLive, !isBeforeDeparture,
+              let here = legs.first(where: { $0.contains(day: dayNumber) }),
+              (1...2).contains(here.endDay - dayNumber),
+              let next = legs.first(where: { $0.contains(day: here.endDay) }),
+              let facts = CountryFacts.lookup(next.country), facts.hasCard,
+              facts != CountryFacts.lookup(here.country)
+        else { return nil }
+        return (facts, here.endDay, here.endDay - dayNumber)
+    }
+
+    /// The card for where they are now, under Today's "Vietnam is done". Nil
+    /// where the app has none, or where it's the same country again.
+    func arrivedCountryCard(after leg: Leg) -> CountryFacts? {
+        guard let facts = CountryFacts.lookup(currentCountry), facts.hasCard,
+              facts != CountryFacts.lookup(leg.country) else { return nil }
+        return facts
+    }
+
     /// `countryNow`'s twin for a city: what to stamp on a moment, never the
     /// em-dash `currentCity` draws on a trip with nowhere in it.
     var cityNow: String { cityStamp(forDay: dayNumber) }
@@ -1640,14 +1669,37 @@ final class TripStore: ObservableObject {
     /// shape of `DayDetailView.cityName`'s `?? plan?.city`, which had the same
     /// bug for the same reason — a `??` behind a split can only fire if the
     /// split can actually produce nothing.
+    ///
+    /// "the" goes only in front of a spot written in lower case. "Second
+    /// floor" read "Go to the Second floor", and a name ("Gate 4") takes no
+    /// article either. The words are never re-cased, because the app can't
+    /// tell a name from a sentence. An article they typed themselves is
+    /// dropped, or it would be said twice.
+    ///
+    /// "By the ticket windows" says where to stand, not what to walk to, so the
+    /// headline is the place and the detail stays on the card under it.
     var separatedHeadline: String {
         guard hasCurrentMeetingPoint else { return "Stay where\nyou are" }
-        let spot = meeting.detail
+        var spot = meeting.detail
             .components(separatedBy: ",")
             .first?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return spot.isEmpty ? "Go to\n\(meeting.place)" : "Go to the\n\(spot)"
+        if spot.lowercased().hasPrefix("the ") {
+            spot = spot.dropFirst(4).trimmingCharacters(in: .whitespaces)
+        }
+        let opening = spot.lowercased().prefix { $0.isLetter }
+        guard let first = spot.first, !TripStore.whereaboutsWords.contains(String(opening)) else {
+            return "Go to\n\(meeting.place)"
+        }
+        return first.isUppercase ? "Go to\n\(spot)" : "Go to the\n\(spot)"
     }
+
+    /// Openings that make a detail a position beside something rather than a
+    /// thing with a name. A wrong catch costs little: the headline is the place.
+    private static let whereaboutsWords: Set<String> = [
+        "above", "across", "at", "behind", "below", "beside", "between", "by", "downstairs",
+        "in", "inside", "near", "next", "on", "opposite", "outside", "under", "upstairs"
+    ]
 
     /// The trip day a moment belongs to, counting the small hours as the
     /// night before — `nightDay`'s rule, unclamped. A point agreed at 23:00 is
@@ -4178,11 +4230,15 @@ final class TripStore: ObservableObject {
     /// It used to need a meeting point, which hid the emergency numbers and
     /// the two phrases from the night nobody had agreed one. With neither, the
     /// screen would be a headline over nothing, so it isn't offered.
+    ///
+    /// Nor on a closed trip: nobody is out there to find, and starting it
+    /// wrote a time onto a trip that was over.
     var canStartSeparated: Bool {
-        hasCurrentMeetingPoint || CountryFacts.lookup(currentCountry) != nil
+        isLive && (hasCurrentMeetingPoint || CountryFacts.lookup(currentCountry) != nil)
     }
 
     func startSeparated() {
+        guard isLive else { return }
         separatedSince = now
         followMeetingPointIfPinned()
     }

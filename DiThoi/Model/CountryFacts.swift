@@ -121,6 +121,15 @@ struct CountryFacts: Equatable {
         power != nil || phrases != nil
     }
 
+    /// "Emergency numbers · two sentences · plugs": what is actually on the
+    /// card, so a country carrying only sockets doesn't promise phrases.
+    var cardContents: String {
+        var parts = ["Emergency numbers"]
+        if phrases != nil { parts.append("two sentences") }
+        if power != nil { parts.append("plugs") }
+        return parts.joined(separator: " · ")
+    }
+
     /// The `tel:` link for a number, or `nil` if it isn't one.
     ///
     /// `nil` means the tile prints the number and dials nothing. The tile used
