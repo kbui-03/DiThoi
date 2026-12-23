@@ -101,6 +101,11 @@ struct PrintFileView: View {
                             .padding(.top, Space.s3)
                     }
 
+                    if let drafts = store.draftsLeftOutLine {
+                        Aside(text: drafts, size: 12)
+                            .padding(.top, Space.s3)
+                    }
+
                     if let unfinished = readiness.unfinishedLine {
                         Aside(text: unfinished, size: 12)
                             .padding(.top, Space.s3)

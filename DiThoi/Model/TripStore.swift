@@ -131,6 +131,9 @@ final class TripStore: ObservableObject {
     /// to read. Kept across trips, like `customTags`: it is this person who
     /// learned it, not this trip. This phone's, so it never syncs.
     @Published private(set) var hintsLearned: Set<UsageHint> { didSet { save() } }
+    /// Pages started and not finished, one a night at most. The journal's own
+    /// privacy: never on the payload. Written through `keepDraft(_:)`.
+    @Published private(set) var pageDrafts: [PageDraft] { didSet { save() } }
 
     /// What happened the last time this phone tried to post its sealed letters,
     /// and when it last succeeded.
@@ -311,6 +314,7 @@ final class TripStore: ObservableObject {
             budgetNudgeShows = snapshot.budgetNudgeShows
             endingShownForDays = snapshot.endingShownForDays
             hintsLearned = snapshot.hintsLearned
+            pageDrafts = snapshot.pageDrafts
             dayPlans = snapshot.dayPlans
             documents = snapshot.documents
             showCards = snapshot.showCards
@@ -360,6 +364,7 @@ final class TripStore: ObservableObject {
             budgetNudgeShows = 0
             endingShownForDays = nil
             hintsLearned = []
+            pageDrafts = []
             dayPlans = []
             documents = []
             showCards = []
@@ -2475,7 +2480,7 @@ final class TripStore: ObservableObject {
             state: "shared", isShared: true, fields: ["showCards"]))
         if features.nightlyPage || features.printedBooks {
             lines.append(SharingLine(
-                title: "Your pages", detail: "Nobody reads them until the books are printed.",
+                title: "Your pages", detail: "Yours alone. Each of you has your own book.",
                 state: "private", isShared: false, fields: []))
         }
         lines.append(SharingLine(
@@ -3749,10 +3754,130 @@ final class TripStore: ObservableObject {
     }
 
     /// Nights before tonight with no page. Tonight isn't missed yet, and in
-    /// the small hours tonight is last night.
+    /// the small hours tonight is last night. Once the trip is over the last
+    /// night has gone too: `nightDay` stops there, so it was never counted.
     var missedNights: Int {
         let written = Set(myEntries.map(\.dayNumber))
-        return (1..<(nightDay ?? dayNumber)).filter { !written.contains($0) }.count
+        let tonight = isTripWritten ? dayCount + 1 : nightDay ?? dayNumber
+        return (1..<tonight).filter { !written.contains($0) }.count
+    }
+
+    // MARK: What the Book tab says
+
+    /// Whether every night of the trip has been and gone. By the night, not
+    /// the date: at 00:30 after the last day, the last page is still tonight's.
+    var isTripWritten: Bool { night(of: now) > dayCount }
+
+    /// "One day in", "Twelve days in", "150 days in", and once it is over,
+    /// "The whole trip". `dayNumber` stops at the last day, so the tab went on
+    /// saying "Sixty-one days in" for as long as the trip stayed open.
+    ///
+    /// The plural is `Formatting`'s to get right. This wrote " days in" into
+    /// the string once, so the first day of every trip read "One days in".
+    var bookHeadline: String {
+        isTripWritten ? "The whole trip" : "\(Formatting.spelledCount(dayNumber, "day")) in"
+    }
+
+    /// The nights with no page, and what the book does about them.
+    ///
+    /// It said "the book skips them", and the book doesn't: the page after a
+    /// gap says "Days 13–14 · no page" (`BookPlan.missedLine`). Once the trip
+    /// is over the promise is only made if the book has such a line in it,
+    /// because nights missed at the very end have no page after them.
+    var missedNightsLine: String {
+        let missed = missedNights
+        guard missed > 0 else { return isTripWritten ? "Not one night missed." : "Not one night missed so far." }
+        let count = Formatting.spelledCount(missed, "night", spellingUpTo: 0)
+        let opening = isTripWritten ? "You missed \(count). Nobody minds" : "You've missed \(count). Nobody minds"
+        guard features.printedBooks, !isTripWritten || bookPlan.skippedDays > 0 else { return opening + "." }
+        return opening + "; the book marks each gap with one small line."
+    }
+
+    /// Under "Want to add day 13?". "The book closes the gap" was the same
+    /// mistake.
+    var backfillReassurance: String {
+        features.printedBooks
+            ? "Leave it if you like. The book puts one small line where it would have been."
+            : "Leave it if you like. Nobody minds."
+    }
+
+    // MARK: A page not finished yet
+
+    /// The page as it stands with nothing done to it: the saved one, or a
+    /// blank one with this city's usual tags lit. What the composer opens on
+    /// when there is no draft, and what a draft has to differ from to be one.
+    func untouchedPage(forDay day: Int) -> PageDraft {
+        guard let page = myEntries.first(where: { $0.dayNumber == day }) else {
+            return PageDraft(dayNumber: day, author: role, tags: suggestedTags(forDay: day))
+        }
+        return PageDraft(dayNumber: day, author: role, line: page.line, tags: page.tags,
+                         photoID: page.photoID, extraPhotoIDs: page.extraPhotoIDs, note: page.note)
+    }
+
+    func pageDraft(forDay day: Int) -> PageDraft? {
+        pageDrafts.first { $0.dayNumber == day && $0.author == role }
+    }
+
+    /// Keeps a page as far as it has got. One that has come back to what it
+    /// was is no draft, so it goes.
+    ///
+    /// Refuses what `save(entry:)` and `deleteEntry` do: a night that hasn't
+    /// begun, a closed trip, the observer. Its photographs are left to the
+    /// prune, which walks the drafts.
+    func keepDraft(_ incoming: PageDraft) {
+        guard isLive, participant.traveller != nil, incoming.author == role,
+              canWritePage(forDay: incoming.dayNumber) else { return }
+        guard !incoming.makesTheSamePage(as: untouchedPage(forDay: incoming.dayNumber)) else {
+            discardDraft(forDay: incoming.dayNumber)
+            return
+        }
+        guard let index = pageDrafts.firstIndex(where: {
+            $0.dayNumber == incoming.dayNumber && $0.author == incoming.author
+        }) else {
+            pageDrafts.append(incoming)
+            return
+        }
+        // Asked twice a sentence, and `@Published` fires on every set.
+        if pageDrafts[index] != incoming { pageDrafts[index] = incoming }
+    }
+
+    func discardDraft(forDay day: Int) {
+        guard pageDraft(forDay: day) != nil else { return }
+        pageDrafts.removeAll { $0.dayNumber == day && $0.author == role }
+    }
+
+    /// What a row says beside a night with a draft. Closing the composer asks
+    /// nothing, so the rows are where somebody finds out it isn't in the book.
+    func draftNote(forDay day: Int) -> String? {
+        guard pageDraft(forDay: day) != nil else { return nil }
+        return hasPage(forDay: day) ? "changes not saved" : "not finished"
+    }
+
+    /// A draft's words for a row, or that it has none yet.
+    func draftTitle(forDay day: Int) -> String? {
+        guard let draft = pageDraft(forDay: day) else { return nil }
+        let line = draft.line.trimmingCharacters(in: .whitespacesAndNewlines)
+        return line.isEmpty ? "Started, no line yet" : line
+    }
+
+    /// What the drafts leave out of the book, for the two screens that settle
+    /// it: the print file and the shelf. Nil when nothing is waiting.
+    var draftsLeftOutLine: String? {
+        let waiting = pageDrafts.filter { $0.author == role }.map(\.dayNumber).sorted()
+        let missing = waiting.filter { !hasPage(forDay: $0) }
+        let changed = waiting.filter { hasPage(forDay: $0) }
+        var sentences: [String] = []
+        if !missing.isEmpty {
+            sentences.append("\(Formatting.dayList(missing)) \(missing.count == 1 ? "isn't finished, so it isn't" : "aren't finished, so they aren't") in the book.")
+        }
+        if !changed.isEmpty {
+            sentences.append("\(Formatting.dayList(changed)) \(changed.count == 1 ? "has changes that aren't saved, so the book has it as it was" : "have changes that aren't saved, so the book has them as they were").")
+        }
+        return sentences.isEmpty ? nil : sentences.joined(separator: " ")
+    }
+
+    private func hasPage(forDay day: Int) -> Bool {
+        myEntries.contains { $0.dayNumber == day }
     }
 
     /// Takes a page out of the book. The photograph is left to
@@ -3764,6 +3889,7 @@ final class TripStore: ObservableObject {
     func deleteEntry(day: Int) {
         guard isLive, participant.traveller != nil else { return }
         journal.removeAll { $0.dayNumber == day && $0.author == role }
+        discardDraft(forDay: day)
         rescheduleRitual()
     }
 
@@ -3817,6 +3943,10 @@ final class TripStore: ObservableObject {
             journal[index] = entry
         } else {
             journal.append(entry)
+        }
+        // It's a page now.
+        if pageDrafts.contains(where: { $0.dayNumber == entry.dayNumber && $0.author == entry.author }) {
+            pageDrafts.removeAll { $0.dayNumber == entry.dayNumber && $0.author == entry.author }
         }
     }
 
@@ -4573,6 +4703,7 @@ final class TripStore: ObservableObject {
         stamps = []
         settlements = []
         journal = []
+        pageDrafts = []
         letters = []
         // No photo deletion when shelving. `closeTrip()` has already archived
         // this trip's snapshot, so the shelf still points at those files and
@@ -4881,6 +5012,9 @@ final class TripStore: ObservableObject {
         // photographs are as much the book as its main one, and a prune that
         // read only `photoID` would take them on the next wake.
         var ids = Set(journal.flatMap(\.allPhotoIDs))
+        // And on a page nobody has finished: a relaunch lets go of the
+        // composer's hold, and this is all that names them then.
+        ids.formUnion(pageDrafts.flatMap(\.allPhotoIDs))
         ids.formUnion(moments.compactMap(\.photoID))
         for shelved in library.shelf {
             guard let snapshot = TripSnapshot.decode(shelved.snapshot) else {
@@ -4888,6 +5022,7 @@ final class TripStore: ObservableObject {
                 continue
             }
             ids.formUnion(snapshot.journal.flatMap(\.allPhotoIDs))
+            ids.formUnion(snapshot.pageDrafts.flatMap(\.allPhotoIDs))
             ids.formUnion(snapshot.moments.compactMap(\.photoID))
         }
         return (ids, complete)
@@ -5045,6 +5180,7 @@ final class TripStore: ObservableObject {
             budgetNudgeShows: budgetNudgeShows,
             endingShownForDays: endingShownForDays,
             hintsLearned: hintsLearned,
+            pageDrafts: pageDrafts,
             dayPlans: dayPlans, documents: documents,
             showCards: showCards, sharingRules: sharingRules
         )
@@ -5083,6 +5219,7 @@ final class TripStore: ObservableObject {
         itinerary = ItineraryDocument(legs: [])
         expenses = []
         journal = []
+        pageDrafts = []
         moments = []
         // No blind delete of the photographs these pointed at.
         //
@@ -5217,6 +5354,9 @@ struct TripSnapshot: Codable {
     var endingShownForDays: Int? = nil
     /// See `TripStore.hintsLearned`. This phone's, never on the payload.
     var hintsLearned: Set<UsageHint> = []
+    /// See `TripStore.pageDrafts`. As private as the journal, never on the
+    /// payload. Frozen with a closed trip too, so no words are deleted by it.
+    var pageDrafts: [PageDraft] = []
 
     // Content that belongs to *this* trip, and travels with it, so a trip made
     // from scratch opens with its own papers rather than another trip's.
@@ -5363,6 +5503,7 @@ extension TripSnapshot {
         budgetNudgeShows = try c.decodeIfPresent(Int.self, forKey: .budgetNudgeShows) ?? 0
         endingShownForDays = try c.decodeIfPresent(Int.self, forKey: .endingShownForDays)
         hintsLearned = try c.decodeIfPresent(Set<UsageHint>.self, forKey: .hintsLearned) ?? []
+        pageDrafts = try c.decodeIfPresent([PageDraft].self, forKey: .pageDrafts) ?? []
         // `bookOrder` was here: an order that set a flag on this phone and
         // reached no printer. A file saved with one still carries the key, and
         // the keyed decoder passes over it.

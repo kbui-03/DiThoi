@@ -190,8 +190,12 @@ struct DayDetailView: View {
         let moments = store.moments(onDay: day)
 
         if entry != nil || canWrite {
-            linkRow(label: "That night's page", title: entry.map(nightSummary) ?? "Not written yet",
-                    verb: entry == nil ? "write it" : "open") { writingNight = true }
+            // Only where it can be finished: a shelved trip's draft is frozen.
+            let draft = canWrite ? store.draftNote(forDay: day) : nil
+            linkRow(label: ["That night's page", draft].compactMap { $0 }.joined(separator: " · "),
+                    title: entry.map(nightSummary)
+                        ?? (canWrite ? store.draftTitle(forDay: day) : nil) ?? "Not written yet",
+                    verb: draft != nil ? "finish it" : entry == nil ? "write it" : "open") { writingNight = true }
                 .padding(.top, Space.s3)
             Rule()
         }

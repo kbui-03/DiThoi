@@ -865,7 +865,7 @@ struct TodayView: View {
                 }
             }
             Spacer(minLength: 8)
-            OutlineButton(title: store.tonightsEntry == nil ? "Write" : "Edit",
+            OutlineButton(title: writeVerb,
                           minHeight: 44, size: 14, fillsWidth: false, horizontalPadding: 16) {
                 writingEntry = true
             }
@@ -897,9 +897,22 @@ struct TodayView: View {
             .accessibilityHidden(true)
     }
 
+    private var writtenNight: Int { store.nightDay ?? store.dayNumber }
+
+    private var writeVerb: String {
+        if store.pageDraft(forDay: writtenNight) != nil { return "Finish" }
+        return store.tonightsEntry == nil ? "Write" : "Edit"
+    }
+
+    /// With a draft waiting, the label says so: closing the composer doesn't
+    /// ask, so nothing else would.
+    private var tonightLabel: String {
+        [nightLabel, store.draftNote(forDay: writtenNight)].compactMap { $0 }.joined(separator: " · ")
+    }
+
     /// In the small hours the page is last night's, and the row says which
     /// night, because the date above it has already turned over.
-    private var tonightLabel: String {
+    private var nightLabel: String {
         if store.isWritingLastNight, let night = store.nightDay {
             return "Last night's page · \(store.date(forDay: night).text("EEE d"))"
         }
@@ -910,8 +923,9 @@ struct TodayView: View {
         if let entry = store.tonightsEntry {
             return entry.line
         }
+        if let started = store.draftTitle(forDay: writtenNight) { return started }
         if store.lettersVisible { return "One photo, one line" }
-        return store.bookPage(forDay: store.nightDay ?? store.dayNumber).map { "Page \($0) · yours alone" } ?? "One photo, one line · yours alone"
+        return store.bookPage(forDay: writtenNight).map { "Page \($0) · yours alone" } ?? "One photo, one line · yours alone"
     }
 }
 

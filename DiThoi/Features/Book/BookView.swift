@@ -12,6 +12,7 @@ struct BookView: View {
     @State private var readiness: PrintReadiness?
     @State private var finishingMoment: Moment?
     @State private var makingPostcard = false
+    @State private var showingPrintFile = false
 
     var body: some View {
         NavigationStack {
@@ -58,7 +59,9 @@ struct BookView: View {
     @ViewBuilder
     private var soFar: some View {
         HStack(alignment: .firstTextBaseline) {
-            Mono("Your book, so far", size: 10.5)
+            Mono(store.isTripWritten
+                 ? "Your book · \(Formatting.spelledCount(store.dayCount, "day", spellingUpTo: 0))"
+                 : "Your book, so far", size: 10.5)
             Spacer()
             // Nights, not pages: a night is a spread, and the row
             // below gives the book's own page count.
@@ -66,12 +69,24 @@ struct BookView: View {
                  size: 10.5, color: Palette.a700)
         }
 
-        Display(text: daysInHeadline, size: 38)
+        Display(text: store.bookHeadline, size: 38)
             .padding(.top, 8)
             .padding(.bottom, 4)
 
-        Aside(text: missedLine, size: 12.5)
+        Aside(text: store.missedNightsLine, size: 12.5)
             .padding(.bottom, Space.s3)
+
+        // Once there is nothing left to write, the file is what the tab is
+        // for. It was two screens down, at the foot of the preview.
+        if store.isTripWritten, store.features.printedBooks, store.nightsWritten > 0 {
+            OutlineButton(title: "Export · check the print file", minHeight: 48) {
+                showingPrintFile = true
+            }
+            .sheet(isPresented: $showingPrintFile) {
+                PrintFileView().environment(\.isReadOnly, isReadOnly)
+            }
+            .padding(.bottom, Space.s3)
+        }
 
         BackfillOffer(writing: $editing)
 
@@ -236,6 +251,9 @@ struct BookView: View {
 
     @ViewBuilder
     private func entryRow(_ row: Row) -> some View {
+        // Beside a saved page a draft is only named: the row shows what the
+        // book has.
+        let draft = store.pageDraft(forDay: row.day)
         Button {
             if row.day == tonight && row.entry == nil {
                 writing = true
@@ -247,9 +265,9 @@ struct BookView: View {
                                        hasPhoto: false, author: store.role)
             }
         } label: {
-            HStack(alignment: row.entry == nil ? .center : .top, spacing: Space.s3) {
-                if row.entry?.hasPhoto == true {
-                    JournalPhoto(photoID: row.entry?.photoID, side: 52, usesThumbnail: true)
+            HStack(alignment: row.entry == nil && draft == nil ? .center : .top, spacing: Space.s3) {
+                if let photo = row.entry?.photoID ?? (row.entry == nil ? draft?.photoID : nil) {
+                    JournalPhoto(photoID: photo, side: 52, usesThumbnail: true)
                 } else {
                     VStack {
                         Mono("no\npage", size: 8, trackingRatio: 0.08, color: Palette.n500)
@@ -263,7 +281,8 @@ struct BookView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Mono("Day \(row.day)\(cityFragment(row))", size: 9.5, trackingRatio: 0.1,
-                         color: row.entry == nil ? Palette.n500 : (row.day == tonight ? Palette.a700 : Palette.n600))
+                         color: row.entry == nil && draft == nil ? Palette.n500
+                             : (row.day == tonight || draft != nil ? Palette.a700 : Palette.n600))
 
                     if let entry = row.entry, !entry.line.isEmpty {
                         Text(entry.line)
@@ -271,7 +290,13 @@ struct BookView: View {
                             .foregroundStyle(Palette.text)
                             .lineSpacing(2)
                             .multilineTextAlignment(.leading)
-                    } else if row.day == tonight {
+                    } else if let started = store.draftTitle(forDay: row.day) {
+                        Text(started)
+                            .font(Typeface.heading(16, .semibold).italic())
+                            .foregroundStyle(Palette.n700)
+                            .lineSpacing(2)
+                            .multilineTextAlignment(.leading)
+                    } else if row.day == tonight, !store.isTripWritten {
                         Aside(text: "Not written yet. One photo, one line.", size: 12.5)
                     } else {
                         Aside(text: "Skipped. Add it later if you feel like it.", size: 12.5, color: Palette.n600)
@@ -286,25 +311,8 @@ struct BookView: View {
     }
 
     private func cityFragment(_ row: Row) -> String {
-        guard let entry = row.entry, let city = store.city(of: entry) else { return "" }
-        return " · \(city)"
-    }
-
-    /// "One day in", "Twelve days in", "150 days in".
-    ///
-    /// The plural is `Formatting`'s to get right. This wrote " days in" into
-    /// the string, so the first day of every trip read "One days in" — and it
-    /// spelled out any number at all, so a long trip's 38pt headline was
-    /// "Three thousand six hundred and fifty days in". `ItineraryView` had
-    /// guarded the second half and not the first; now neither is anyone's here.
-    private var daysInHeadline: String {
-        "\(Formatting.spelledCount(store.dayNumber, "day")) in"
-    }
-
-    private var missedLine: String {
-        let missed = store.missedNights
-        if missed == 0 { return "Not one night missed so far." }
-        return "You've missed \(Formatting.spelledCount(missed, "night", spellingUpTo: 0)). Nobody minds; the book skips them."
+        let city = row.entry.flatMap { store.city(of: $0) }
+        return [city, store.draftNote(forDay: row.day)].compactMap { $0 }.map { " · \($0)" }.joined()
     }
 }
 
@@ -322,15 +330,16 @@ struct BackfillOffer: View {
     var body: some View {
         if let day = store.backfillCandidate {
             Panel {
-                Mono("Yesterday has no page", size: 9.5)
-                Text("Want to add day \(day)?")
+                let started = store.pageDraft(forDay: day) != nil
+                Mono(started ? "Yesterday's page isn't finished" : "Yesterday has no page", size: 9.5)
+                Text(started ? "Want to finish day \(day)?" : "Want to add day \(day)?")
                     .font(Typeface.heading(19, .semibold))
                     .foregroundStyle(Palette.text)
                     .padding(.top, 5)
                 // It promised "the photos are still on the phone, sorted by hour".
                 // The app's access to Photos is add-only, so it cannot sort or
                 // even see them; the sentence now promises only what is true.
-                Text("Leave it if you like — the book closes the gap.")
+                Text(store.backfillReassurance)
                     .font(Typeface.body(12.5))
                     .foregroundStyle(Palette.n700)
                     .lineSpacing(4)
@@ -338,7 +347,7 @@ struct BackfillOffer: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 HStack(spacing: Space.s2) {
-                    OutlineButton(title: "Add it", minHeight: 44, size: 14) {
+                    OutlineButton(title: started ? "Finish it" : "Add it", minHeight: 44, size: 14) {
                         store.markBackfillOffered(day)
                         writing = JournalEntry(dayNumber: day, date: store.date(forDay: day),
                                                city: store.cityStamp(forDay: day), line: "", tags: [],

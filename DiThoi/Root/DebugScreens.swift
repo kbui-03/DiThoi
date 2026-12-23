@@ -48,6 +48,26 @@ enum DebugScreen {
         ProcessInfo.processInfo.arguments.contains("-seedJournal")
     }
 
+    /// `-seedDraft` leaves tonight's page half-written: a line, a tag and a
+    /// photograph, unsaved. With `-seedJournal` tonight's saved page is taken
+    /// out first; `-draftChanges` keeps it, so the draft is changes to it.
+    /// `-draftDay n` starts night `n` instead.
+    @MainActor
+    static func seedDraftIfAsked(into store: TripStore) {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard arguments.contains("-seedDraft"),
+              let day = value(for: "-draftDay").flatMap(Int.init) ?? store.nightDay,
+              store.pageDraft(forDay: day) == nil else { return }
+        if !arguments.contains("-draftChanges") { store.deleteEntry(day: day) }
+        var draft = store.untouchedPage(forDay: day)
+        draft.line = "The ferry was late and nobody seemed to"
+        draft.tags = ["quiet"]
+        if draft.photoID == nil {
+            draft.photoID = PhotoStore.shared.save(seedPhotograph(day: day, side: 1_400))
+        }
+        store.keepDraft(draft)
+    }
+
     /// `-seedSpending` puts two lines of spending on every day so far, in
     /// that day's own currency, plus one card payment in the home currency
     /// on the second — so the day pages' facts line has money in it, and one
@@ -1027,6 +1047,7 @@ struct DebugScreenHost: View {
                     DebugScreen.trimToAWeekOfPages(in: store)
                 }
             }
+            DebugScreen.seedDraftIfAsked(into: store)
             // After the journal, which makes the stamps on the book's routes.
             DebugScreen.applySkips(to: store)
         }

@@ -2196,7 +2196,7 @@ occasion and lodging, and every other sheet with fields in it, with no word
 said; `interactiveDismissDisabled` appeared once in the app. Each sheet now
 does what fits its kind:
 
-- **New work** (tonight's page, a moment, an expense, an hour, a card, a
+- **New work** (a moment, an expense, an hour, a card, a
   document, the meeting point, a new stop, country or stamp) uses
   `guardsUnsavedWork(isDirty:isAsking:whatGoes:onDiscard:)`. While dirty the
   swipe is held, and both the swipe and Close ask "Throw it away?". The swipe
@@ -2205,6 +2205,8 @@ does what fits its kind:
   held swipe asks instead of bouncing.
 - **An edit to something that exists** (the day plan's fields) commits on
   `onDisappear`, the setup screens' rule (§5.4).
+- **Tonight's page keeps itself** as a draft, and asks only before throwing one
+  away (§8.1).
 - **A letter keeps itself.** Leaving any way but Discard saves the draft, a
   draft with no words goes (`discardDraftIfEmpty`), and Discard asks when there
   is something to lose.
@@ -2452,7 +2454,7 @@ There is no simulator in CI and no XCTest target. Verification is two things:
 ### 6.1 `./Tools/run-checks.sh`
 
 Compiles everything in `DiThoi/Model/` and `Shared/` plus `Tools/VerifyTrip.swift`
-for **macOS** and runs 1,841 assertions — no simulator; the compile takes a
+for **macOS** and runs 1,872 assertions — no simulator; the compile takes a
 few minutes, the run a few seconds. It
 covers trip shape, rate conversion and round-tripping, budget derivation, the
 date-shift invariants, itinerary reflow after all four edit operations, the
@@ -2550,7 +2552,10 @@ once (`-seedLetters`). `savedpostcard` is the saved page on a night the book rea
 multiple of seven (`-seedItinerary -seedJournal -day 14`); `postcard -week n` is
 the postcard sheet; `exportpostcard -week n` writes the PNG and prints where.
 `bookpreview -scrubDay n` draws the page bar's bubble held, `entry -promptIndex n`
-picks the blank line's question, and `-seedSpending` puts money on every day so
+picks the blank line's question, `entry -typeLine "…"` types one (launch with it,
+kill the app, launch without it, and the line should still be there), `-seedDraft`
+leaves tonight's page half-written (`-draftDay n` another night, `-draftChanges`
+over the saved page), and `-seedSpending` puts money on every day so
 far — nothing else seeds an expense, so the facts line had none. `-day N` moves the trip to that day and may be zero or negative
 (`-day -5` is six days before departure). `-featuresOff sharedLedger,nightlyPage`
 switches features off after the seeds (`TripFeatures`' own names);
@@ -2649,7 +2654,7 @@ Three traps in the routes themselves, all learned the hard way:
   same argument applies to any conditional warning: a route that can only reach
   the quiet branch signs the screen off having never shown the loud one.
 
-141 screenshots — most screens, some at accessibility sizes — are in
+148 screenshots — most screens, some at accessibility sizes — are in
 [Screenshots/](../Screenshots), at the repository root.
 
 **A Simulator window can stop repainting while the device is fine.** After a
@@ -2934,6 +2939,33 @@ against the device's zone *when they fire*. It never touches
 `UNUserNotificationCenter` before permission is held, and asks after the first
 saved page, not at launch.
 
+**A page not finished is a `PageDraft`.** The composer kept the evening's line in
+view state, so a dead battery or a killed app lost it. It now writes a draft to
+the store half a second after the last change, on `scenePhase` leaving `.active`
+(which comes before `DiThoiApp`'s own flush) and on closing. Not on each
+keystroke: the store publishes, and every tab is alive behind the sheet.
+- **It isn't a `JournalEntry` with a flag.** The book, `missedNights` and the
+  reminder all read the journal, and each would have had to remember to skip it.
+  A drafted night is still missed, because the book will say it is.
+- **It is as private as the journal**: on the snapshot, never on `SyncPayload`.
+- **It has no date**, only the night's number, so `TripShift` has nothing to move.
+- **A draft is a difference.** `keepDraft` compares with `untouchedPage(forDay:)`
+  (the saved page, or a blank one with its suggested tags) and drops one that
+  says the same. The composer opens on the draft but measures against the
+  untouched page, never against the draft.
+- **`referencedPhotoIDs` walks the drafts**, live and shelved. The composer's
+  hold is in memory, so after a relaunch the draft is all that names its
+  photographs. On closing, the sheet deletes only what it made and the draft
+  doesn't hold.
+- **Closing asks nothing, so the rows have to say it.** `draftNote` is "not
+  finished", or "changes not saved" where the book has an older page, on Today,
+  the Book tab and the day. The rows show the saved page's line in that case,
+  because that is what would print. `draftsLeftOutLine` says it again on the
+  print file and the finishing sheet, the last places it can matter.
+- **Saving, removing the page and throwing it away end it.** Closing the trip
+  doesn't: the draft is frozen with the snapshot, since nothing should delete
+  somebody's words without being asked.
+
 **`save(entry:)` replaces on `(dayNumber, author)`.** Re-opening last night's page
 must not append a second one, or a page edited twice prints twice. Swapping the
 photo deletes the file it replaced.
@@ -2957,8 +2989,15 @@ still just drops the em-dash.
 
 **The backfill offer promises nothing about photographs.** It said they were
 "still on the phone, sorted by hour". The app's Photos access is add-only
-(`PhotoLibrary`), so it can neither sort nor see them; the copy is now "Leave it
-if you like — the book closes the gap."
+(`PhotoLibrary`), so it can neither sort nor see them. Its next version, "the
+book closes the gap", was wrong too: the book leaves a line (§8.2). The copy is
+the store's now, `backfillReassurance`, beside `missedNightsLine`.
+
+**The trip is written once its last night has gone (`isTripWritten`).** By
+`night(of:)`, so at 00:30 after the last day the last page is still tonight's.
+Then the Book tab is "The whole trip" and leads with the export, and the last
+night counts as missed if it has no page. `nightDay` clamps to it, so it never
+did.
 
 **The ending comes up once: `endingDue`, never `isFinalDay`.** `dayNumber`
 clamps, so `isFinalDay` is true on the last day and every day after it, and

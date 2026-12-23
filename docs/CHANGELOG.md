@@ -47,6 +47,14 @@ and move its line into Added / Changed / Fixed under a v1.1 release heading.
 - **A moment you can read.** Tapping one opens its photo, line, day, place and
   a small map, with "edit" in the corner (`MomentReadView`); hold still edits or
   deletes. An unfinished one still opens the editor.
+- **Tonight's page keeps itself.** A draft per night, in the trip's own file,
+  written half a second after the last change and whenever the app goes quiet
+  (`PageDraft`, `keepDraft`). A dead battery or a killed app costs nothing.
+  Closing or swiping no longer asks "Throw it away?": the draft waits, Today and
+  the Book tab say "not finished", and "throw this page away" is in the
+  composer. Changes to a page already in the book wait the same way, and the
+  book keeps the saved one until Done. The print file and the finishing sheet
+  name the nights a draft leaves out. This phone's only, like the journal.
 
 - **Any currency on an expense.** The sheet uses the setup pickers' chips: the
   itinerary's currencies, home, any other already spent in, and "another…" for
@@ -69,8 +77,22 @@ and move its line into Added / Changed / Fixed under a v1.1 release heading.
   so five and six can be said. Turning the stay into something else hides it
   and writes one line, whatever it was left on (`SpendCategory.nights`).
 
+- **After the trip the Book tab says "The whole trip",** with its days above,
+  and "Export · check the print file" is the first thing under it. It said
+  "Sixty-one days in" for as long as the trip stayed open.
+
 ### Fixed
 
+- **The copy argued with the book.** The Book tab said "the book skips them",
+  the backfill offer "the book closes the gap" and the preview "the book closes
+  over them", about nights the book marks with a line. All three say so now
+  (`missedNightsLine`, `backfillReassurance`), and none of them promise it with
+  books switched off, or for nights missed at the very end, which have no page
+  after them to carry a line.
+- **"Your pages" implied the two books meet.** It says "Yours alone. Each of you
+  has your own book."
+- **The last night was never missed.** `nightDay` stops at the last day, so a
+  finished trip with no last page could read "Not one night missed".
 - **What day 3 cost changed on day 40.** Every converted figure was worked out
   at today's rate. A line keeps the rate it was written down at now
   (`Expense.rate`), through edits, merges and settling, so the totals, "by
@@ -194,6 +216,8 @@ and move its line into Added / Changed / Fixed under a v1.1 release heading.
 - **1,841 with the Money fixes.** Six of the new rules were broken on purpose.
   Two breaks got through, so the rate kept through a real sync round and through a slow
   answer to a settlement have their own checks.
+- **1,872 with the Book fixes.** Eleven of the new rules were broken on purpose,
+  and every one was caught.
 
 ## [v1.1] — to-do
 
@@ -222,23 +246,6 @@ Items carried over from the v1 known issues say so.
   trail and Papers with their helper lines gone. The Today fixes are shot at
   the default size only (`v11-today-*`, `v11-meetingpoint-*`): the countdown
   and the picker's two lists still want an AX pass.
-
-### Book
-
-- [ ] **Should · Tonight's page has no draft.** Every other composer keeps its
-  work on a swipe, and a letter saves itself as a draft, but a page lives only
-  in view state: an evicted app, a dead battery or an incoming call that
-  kills it loses the evening's line. Keep a local draft per night until it is
-  saved or thrown away. The journal is the payload of the product.
-- [ ] **Should · The copy argues with the book.** "Nobody minds; the book skips
-  them" (Book), "the book closes the gap" (backfill offer) — but a missed
-  night leaves a line in the book, on purpose (§8.2). Say that.
-- [ ] **Should · "Your pages · Nobody reads them until the books are printed"**
-  on the sharing screen implies the two books meet. Each book stays on its
-  own phone and the app doesn't print. Say "Yours alone. Each of you has your
-  own book."
-- [ ] **Nice · After the trip, "61 days in"** is still the headline. Say "The
-  whole trip · 61 days" and lead with the export.
 
 ### Papers and Separated
 

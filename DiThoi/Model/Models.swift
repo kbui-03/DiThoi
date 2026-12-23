@@ -335,6 +335,13 @@ enum Formatting {
         return words.prefix(1).uppercased() + words.dropFirst() + " " + noun
     }
 
+    /// "Day 12", "Days 12 and 14", "Days 12, 14 and 15".
+    static func dayList(_ days: [Int]) -> String {
+        guard let last = days.last else { return "" }
+        guard days.count > 1 else { return "Day \(last)" }
+        return "Days \(days.dropLast().map(String.init).joined(separator: ", ")) and \(last)"
+    }
+
     /// How long a trip was, the way somebody would say it mid-sentence: "ten
     /// days", "three weeks", "two months", "a year".
     ///
@@ -1313,6 +1320,41 @@ struct JournalEntry: Identifiable, Codable, Hashable {
         // these existed would be gone.
         extraPhotoIDs = try c.decodeIfPresent([String].self, forKey: .extraPhotoIDs) ?? []
         note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+    }
+}
+
+/// A night's page before it is one: what the composer had in it when it was
+/// last looked at.
+///
+/// The composer kept a page in view state, so a dead battery took the
+/// evening's line with it. This is that state, in the trip's own file, until
+/// the page is saved or thrown away (`TripStore.keepDraft`).
+///
+/// Not a `JournalEntry` with a flag on it: everything that reads the journal
+/// (the book, the missed nights, the reminder) would have to remember to skip
+/// it. It has no date either, only the night's number, so moving the trip's
+/// start has nothing here to move.
+struct PageDraft: Codable, Hashable {
+    var dayNumber: Int
+    var author: Traveller
+    var line: String = ""
+    var tags: [String] = []
+    var photoID: String?
+    var extraPhotoIDs: [String] = []
+    var note: String = ""
+    /// Which copy each borrowed moment put on the page, so a page picked up
+    /// again still knows which tiles are on it.
+    var borrowed: [UUID: String] = [:]
+
+    var allPhotoIDs: [String] { [photoID].compactMap { $0 } + extraPhotoIDs }
+
+    /// Whether the two would make the same page. Spaces round the words don't
+    /// count, nor does the order the tags were tapped in.
+    func makesTheSamePage(as other: PageDraft) -> Bool {
+        func words(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return dayNumber == other.dayNumber && author == other.author
+            && words(line) == words(other.line) && words(note) == words(other.note)
+            && Set(tags) == Set(other.tags) && allPhotoIDs == other.allPhotoIDs
     }
 }
 

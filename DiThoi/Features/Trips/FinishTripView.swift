@@ -140,6 +140,10 @@ struct FinishTripView: View {
         if let lost = store.papersLostOnClose {
             lines.append(papersLine(lost))
         }
+        // A shelved trip can't be written in, so this is the last chance.
+        if let drafts = store.draftsLeftOutLine {
+            lines.append("\(drafts) That can't be changed from the shelf")
+        }
         return lines
     }
 

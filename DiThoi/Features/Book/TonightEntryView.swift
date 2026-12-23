@@ -34,7 +34,8 @@ struct TonightEntryView: View {
     @State private var pickingExtra = false
     /// Photographs this sheet wrote to disk — picked, taken or borrowed. Only
     /// these are ever deleted from here, and only once it is known which one
-    /// the page kept: at save, or all of them if the sheet closes unsaved.
+    /// the page kept: at save, or, when the sheet closes, the ones its draft
+    /// doesn't hold.
     ///
     /// It used to delete as it went. "swap" removed the file of a page that
     /// was already saved, so swap-then-Close left the page pointing at
@@ -57,28 +58,30 @@ struct TonightEntryView: View {
     @State private var prompt = ""
     @State private var finishing: Moment?
     @FocusState private var lineFocused: Bool
-    /// What the page was when the sheet opened, so leaving can tell an
-    /// untouched page from one with work on it.
-    @State private var opened = PageFields()
+    /// The page before this sheet touched it: the saved one, or a blank one
+    /// with its suggested tags. Never the draft, which is work on top of it.
+    @State private var untouched: PageDraft?
     @State private var askingToDiscard = false
+    /// Thrown away or taken out, so leaving doesn't keep it after all.
+    @State private var discarded = false
+    @Environment(\.scenePhase) private var scenePhase
 
-    private struct PageFields: Equatable {
-        var line = ""
-        var tags: Set<String> = []
-        var photoID: String?
-        var extraPhotoIDs: [String] = []
-        var note = ""
+    private var current: PageDraft {
+        PageDraft(dayNumber: targetDay, author: store.role, line: line, tags: tags.sorted(),
+                  photoID: photoID, extraPhotoIDs: extraPhotoIDs, note: note, borrowed: borrowed)
     }
 
-    private var current: PageFields {
-        PageFields(line: line, tags: tags, photoID: photoID,
-                   extraPhotoIDs: extraPhotoIDs, note: note)
+    /// There is work here that isn't in the book.
+    private var isUnfinished: Bool {
+        guard saved == nil, !didSave, let untouched else { return false }
+        return !current.makesTheSamePage(as: untouched)
     }
 
-    private var isDirty: Bool { saved == nil && !didSave && current != opened }
-
-    private func close() {
-        if isDirty { askingToDiscard = true } else { dismiss() }
+    /// Writes the page down as far as it has got. Not on every keystroke: the
+    /// store publishes, and every tab is alive behind this sheet.
+    private func keep() {
+        guard untouched != nil, !didSave, !discarded else { return }
+        store.keepDraft(current)
     }
 
     /// Written to disk ahead of the save, so held against the prune until the
@@ -110,31 +113,42 @@ struct TonightEntryView: View {
                 SavedPageView(entry: saved, pageNumber: pageNumber,
                               minutes: minutesTaken) { dismiss() }
             } else {
+                // A page keeps itself, the way a letter does. Close and a
+                // swipe used to ask "Throw it away?", and nothing asked when
+                // the battery died.
                 composer
-                    .guardsUnsavedWork(isDirty: isDirty, isAsking: $askingToDiscard,
-                                       whatGoes: "The line, the tags and any photos you added go.") {
-                        // `onDisappear` deletes what this sheet wrote.
-                        dismiss()
+                    .task(id: current) {
+                        try? await Task.sleep(for: .milliseconds(500))
+                        guard !Task.isCancelled else { return }
+                        keep()
                     }
             }
         }
         .background(Palette.bg)
         .onAppear {
-            if pinnedDay == nil {
-                pinnedDay = targetDay
-                openedNight = store.nightDay
-            }
+            // Once. Loading again would put the draft back over what has been
+            // typed since it was kept.
+            guard pinnedDay == nil else { return }
+            pinnedDay = targetDay
+            openedNight = store.nightDay
             load()
             prompt = pickPrompt()
+        }
+        // `.inactive` comes before the write `DiThoiApp` makes on the way out.
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { keep() }
         }
         .onDisappear {
             defer { PhotoStore.shared.release(madeHere) }
             guard !didSave else { return }
-            for id in madeHere { PhotoStore.shared.delete(id) }
+            keep()
+            let kept = Set(store.pageDraft(forDay: targetDay)?.allPhotoIDs ?? [])
+            for id in madeHere where !kept.contains(id) { PhotoStore.shared.delete(id) }
         }
         .confirmationDialog("Take day \(targetDay) out of the book?", isPresented: $confirmingRemoval,
                             titleVisibility: .visible) {
             Button("Remove the page", role: .destructive) {
+                discarded = true
                 store.deleteEntry(day: targetDay)
                 dismiss()
             }
@@ -179,7 +193,7 @@ struct TonightEntryView: View {
     /// that can go on the page as a picture, one row of tags, the button.
     private var composer: some View {
         VStack(spacing: 0) {
-            SheetHeader(title: headerTitle, trailing: "Close") { close() }
+            SheetHeader(title: headerTitle, trailing: "Close") { dismiss() }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -230,6 +244,8 @@ struct TonightEntryView: View {
                     tagRow
                         .padding(.top, Space.s6)
 
+                    if isUnfinished { throwAwayButton }
+
                     // A page that exists can be taken out. There was no way
                     // to do it: clearing the line read "Skip tonight" and left
                     // the page in the book.
@@ -251,9 +267,13 @@ struct TonightEntryView: View {
             VStack(spacing: Space.s2) {
                 // The one sentence left that isn't about the screen: where
                 // this page lives. It used to be "Private" in the corner.
-                Mono("Yours alone · on this phone", size: 9.5, trackingRatio: 0.08, color: Palette.n500)
+                // Once there is something to lose, it says it is kept, because
+                // closing no longer asks.
+                Mono(isUnfinished ? "Kept as you write · yours alone" : "Yours alone · on this phone",
+                     size: 9.5, trackingRatio: 0.08, color: Palette.n500)
                     .multilineTextAlignment(.center)
-                OutlineButton(title: canSave ? "Done" : (isTonight ? "Skip tonight" : "Not now"),
+                OutlineButton(title: canSave ? "Done"
+                              : isUnfinished ? "Finish it later" : (isTonight ? "Skip tonight" : "Not now"),
                               minHeight: 48, size: 15) {
                     save()
                 }
@@ -270,6 +290,33 @@ struct TonightEntryView: View {
             guard line.isEmpty, !typeSize.isAccessibilitySize else { return }
             try? await Task.sleep(nanoseconds: 450_000_000)
             lineFocused = true
+        }
+    }
+
+    /// The one way to lose what is here, so it is the one thing that asks. The
+    /// question hangs on the button: the sheet already has a dialog of its own.
+    private var throwAwayButton: some View {
+        Button { askingToDiscard = true } label: {
+            Mono(hasExistingPage ? "undo these changes" : "throw this page away",
+                 size: 9.5, trackingRatio: 0.1, color: Palette.n600)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, Space.s4)
+        .confirmationDialog(hasExistingPage ? "Go back to the saved page?" : "Throw it away?",
+                            isPresented: $askingToDiscard, titleVisibility: .visible) {
+            Button(hasExistingPage ? "Undo the changes" : "Throw it away", role: .destructive) {
+                // `onDisappear` deletes the photographs this sheet wrote; the
+                // prune takes any from an earlier sitting.
+                discarded = true
+                store.discardDraft(forDay: targetDay)
+                dismiss()
+            }
+            Button("Keep it", role: .cancel) {}
+        } message: {
+            Text(hasExistingPage ? "Day \(targetDay) stays in the book the way you last saved it."
+                 : "The line, the tags and any photos you added go.")
         }
     }
 
@@ -591,8 +638,8 @@ struct TonightEntryView: View {
     /// slot, so a second moment replaced the first and the extras could only
     /// be filled from the library. A moment already on the page comes back
     /// off, by the rule "swap" keeps: the first extra moves up, so a page is
-    /// never extras around a hole. The copy stays in `madeHere`, so an unsaved
-    /// close still deletes it.
+    /// never extras around a hole. The copy stays in `madeHere`, so leaving
+    /// without it on the page still deletes it.
     private func borrow(_ moment: Moment) {
         if let copy = copyOnPage(moment) {
             if photoID == copy {
@@ -634,25 +681,25 @@ struct TonightEntryView: View {
 
     private func load() {
         startedAt = Date()
-        guard let existing = store.myEntries.first(where: { $0.dayNumber == targetDay }) else {
-            // Nothing pre-selects itself on a page that already exists —
-            // that would be the app arguing with what was written.
-            tags = Set(suggested)
-            opened = current
-            return
-        }
-        line = existing.line
-        tags = Set(existing.tags)
-        photoID = existing.photoID
-        extraPhotoIDs = existing.extraPhotoIDs
-        note = existing.note
-        opened = current
+        let untouched = store.untouchedPage(forDay: targetDay)
+        let page = store.pageDraft(forDay: targetDay) ?? untouched
+        line = page.line
+        tags = Set(page.tags)
+        photoID = page.photoID
+        extraPhotoIDs = page.extraPhotoIDs
+        note = page.note
+        borrowed = page.borrowed
+        self.untouched = untouched
+        #if DEBUG
+        // `-typeLine "…"`, as if somebody had typed it: launch with it, kill
+        // the app, and the next launch without it should still have the line.
+        if let typed = DebugScreen.value(for: "-typeLine") { line = typed }
+        #endif
     }
 
     private func save() {
-        // "Skip tonight" with photos or tags chosen is leaving with work on
-        // the page, and asks the same question Close does.
-        guard canSave else { close(); return }
+        // A page needs its line. Without one, whatever is here waits.
+        guard canSave else { dismiss(); return }
         let entry = JournalEntry(
             dayNumber: targetDay,
             date: store.date(forDay: targetDay),
