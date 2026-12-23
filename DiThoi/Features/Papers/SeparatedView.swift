@@ -21,7 +21,7 @@ struct SeparatedView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Mono("Separated · started \(startedAt)", size: 10, trackingRatio: 0.16, color: Palette.a300)
 
-                    Display(text: headline, size: 40, color: Palette.n100)
+                    Display(text: store.separatedHeadline, size: 40, color: Palette.n100)
                         .padding(.top, 10)
                         .padding(.bottom, Space.s3)
 
@@ -182,15 +182,6 @@ struct SeparatedView: View {
         .onChange(of: store.hasCurrentMeetingPoint) { store.followMeetingPointIfPinned() }
     }
 
-    /// "Go to the / gate by the bridge", or something true when there is no
-    /// gate and no bridge.
-    ///
-    /// The old version was `"Go to the\n" + detail.components(separatedBy: ",").first ?? "meeting point"`,
-    /// and the fallback was unreachable: splitting `""` answers `[""]`, never
-    /// nil, so a blank trip read "Go to the" over an empty line. Exactly the
-    /// shape of `DayDetailView.cityName`'s `?? plan?.city`, which had the same
-    /// bug for the same reason — a `??` behind a split can only fire if the
-    /// split can actually produce nothing.
     /// Under "No meeting point". A point from another stop is named only as
     /// the reason there isn't one here: this screen used to lead with it, and
     /// measure the distance to it all night.
@@ -199,17 +190,6 @@ struct SeparatedView: View {
             return "The last one was in \(was). Nothing's agreed in \(store.meetingHere), so there's nowhere for this screen to send you."
         }
         return "Nobody agreed one for this trip, so there's nowhere for this screen to send you."
-    }
-
-    private var headline: String {
-        guard store.hasCurrentMeetingPoint else { return "Stay where\nyou are" }
-        let first = store.meeting.detail
-            .components(separatedBy: ",")
-            .first?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !first.isEmpty { return "Go to the\n\(first)" }
-        if store.meeting.isSet { return "Go to\n\(store.meeting.place)" }
-        return "Stay where\nyou are"
     }
 
     /// One phrase on the dark ground: the local script first and large, the

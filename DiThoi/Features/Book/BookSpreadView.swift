@@ -650,7 +650,9 @@ struct BookSpreadView: View {
     private func dayHeading(_ entry: JournalEntry?) -> String {
         guard let entry else { return "" }
         let place = store.city(of: entry).map { " · \($0)" } ?? ""
-        return "Day \(entry.dayNumber) · \(entry.date.dayMonth)\(place)"
+        // The day's own date, not `entry.date`, which is midnight where the
+        // page was written and the day before anywhere further west.
+        return "Day \(entry.dayNumber) · \(store.date(forDay: entry.dayNumber).dayMonth)\(place)"
     }
 
     // MARK: - The stamps

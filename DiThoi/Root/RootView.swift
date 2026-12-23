@@ -14,6 +14,9 @@ struct RootView: View {
     @ObservedObject private var quickActions = QuickActionInbox.shared
     /// A quick action this phone can act on, handed to the tabs to present.
     @State private var outside: QuickAction?
+    /// Something saved on this phone wouldn't open. Said once a launch, over
+    /// whatever is drawn: an unreadable trip otherwise looks like a first one.
+    @State private var storageNotice: TripStore.StorageNotice?
 
     var body: some View {
         Group {
@@ -60,6 +63,15 @@ struct RootView: View {
         .task { readInvitation() }
         .onReceive(quickActions.$pending) { _ in readQuickAction() }
         .task { readQuickAction() }
+        .task { storageNotice = store.storageNotice }
+        .alert(storageNotice?.title ?? "",
+               isPresented: Binding(get: { storageNotice != nil },
+                                    set: { if !$0 { storageNotice = nil } }),
+               presenting: storageNotice) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { notice in
+            Text(notice.message)
+        }
         // The widget's tap. Into the same inbox as Siri's, so a cold launch
         // and a warm one are read by the same code.
         // Midnight, a time-zone change or the clock being set, while the app

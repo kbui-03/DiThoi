@@ -1819,14 +1819,105 @@ enum TripPhase: Equatable {
 extension Calendar {
     /// One calendar for the whole app, so a day number never depends on which
     /// screen asked. Uses the device's own zone — the dates are the user's.
-    static let trip: Calendar = {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.firstWeekday = 2
-        return calendar
-    }()
+    ///
+    /// Asked for each time, never a `static let`. A `Calendar` keeps the zone
+    /// it was made in, so an app still running after a flight went on turning
+    /// the day at the last city's midnight.
+    static var trip: Calendar { TripCalendar.shared.current }
 
     func days(from: Date, to: Date) -> Int {
         dateComponents([.day], from: startOfDay(for: from), to: startOfDay(for: to)).day ?? 0
+    }
+}
+
+/// Holds `Calendar.trip` for the zone the phone is in, and makes another when
+/// that changes.
+///
+/// Not `calendar.timeZone = .autoupdatingCurrent`, which reads as if it does
+/// this: once the calendar has been used it reports the new zone's name and
+/// goes on calculating in the old one. A check flies around the world to say so.
+private final class TripCalendar: @unchecked Sendable {
+    static let shared = TripCalendar()
+
+    private let lock = NSLock()
+    private var held: Calendar?
+
+    var current: Calendar {
+        let zone = TimeZone.current
+        lock.lock()
+        defer { lock.unlock() }
+        if let held, held.timeZone == zone { return held }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.firstWeekday = 2
+        calendar.timeZone = zone
+        held = calendar
+        return calendar
+    }
+}
+
+/// A day on the calendar — 1 April, wherever the phone is — rather than the
+/// instant 1 April began in one city.
+///
+/// The departure date was a `Date`: midnight, in the zone it was picked in. A
+/// trip leaving Amsterdam on 1 April is `31 March, 22:00 UTC`, which in New
+/// York is 31 March, so flying west put every day number one ahead and every
+/// date one behind. The year, month and day are what was chosen, so they are
+/// what is kept. `wrappedValue` is that day's midnight where the phone is now.
+///
+/// A property wrapper so the types that carry a start date keep a plain `Date`
+/// to everybody who reads them.
+@propertyWrapper
+struct TripDay: Codable, Hashable, Sendable {
+    private var year: Int
+    private var month: Int
+    private var day: Int
+
+    init(wrappedValue: Date) { self.init(wrappedValue, in: .trip) }
+
+    private init(_ date: Date, in calendar: Calendar) {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        year = parts.year ?? 1
+        month = parts.month ?? 1
+        day = parts.day ?? 1
+    }
+
+    var wrappedValue: Date {
+        get { midnight(in: .trip) }
+        set { self = TripDay(wrappedValue: newValue) }
+    }
+
+    private func midnight(in calendar: Calendar) -> Date {
+        calendar.date(from: DateComponents(year: year, month: month, day: day)) ?? .distantPast
+    }
+
+    // MARK: On disk
+
+    private static let utc: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        return calendar
+    }()
+
+    /// Written as that day's midnight in UTC, whichever zone the phone is in.
+    /// Still a date under the same key, so nothing about the file's shape
+    /// changed and an older trip needs no migration.
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(midnight(in: Self.utc))
+    }
+
+    /// Reads that, and also what earlier builds wrote: midnight in whichever
+    /// zone the date was picked in, which nothing recorded.
+    ///
+    /// Thirteen hours on, every one of those midnights falls inside its own
+    /// day in UTC — from New Zealand in summer (+13) round to Hawaii (−10) —
+    /// and so does UTC's own. The zones outside that, Samoa's −11, the Line
+    /// Islands' +14 and Chatham's summer +13:45, can't be told apart from
+    /// their neighbours across the date line, and only for a trip saved before
+    /// this existed.
+    init(from decoder: Decoder) throws {
+        let instant = try decoder.singleValueContainer().decode(Date.self)
+        self.init(instant.addingTimeInterval(13 * 3_600), in: Self.utc)
     }
 }
 
@@ -1834,16 +1925,28 @@ extension Date {
     /// One formatter per format string. There are nine of them in the app and
     /// they are read once per row of every dated list, so building one per call
     /// put a `DateFormatter` allocation inside the scroll.
-    private static let formatters = FormatterBox<String, DateFormatter> { format in
+    ///
+    /// And per zone, or one made before a flight goes on printing the last
+    /// city's dates after it.
+    private struct Style: Hashable {
+        var format: String
+        var zone: TimeZone
+    }
+
+    private static let formatters = FormatterBox<Style, DateFormatter> { style in
+        var calendar = Calendar.trip
+        calendar.timeZone = style.zone
         let formatter = DateFormatter()
-        formatter.calendar = Calendar.trip
+        formatter.calendar = calendar
+        formatter.timeZone = style.zone
         formatter.locale = Locale(identifier: "en_GB")
-        formatter.dateFormat = format
+        formatter.dateFormat = style.format
         return formatter
     }
 
     func text(_ format: String) -> String {
-        Date.formatters.formatter(for: format).string(from: self)
+        Date.formatters.formatter(for: Style(format: format, zone: Calendar.trip.timeZone))
+            .string(from: self)
     }
 
     /// "13 April"

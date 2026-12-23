@@ -56,7 +56,7 @@ check: `Features/` and `Root/` aren't compiled by the checks.
 ## Before you change anything
 
 ```bash
-./Tools/run-checks.sh          # 1,940 model assertions, macOS, no simulator
+./Tools/run-checks.sh          # 1,799 model assertions, macOS, no simulator
 ./Tools/render-icons.sh        # regenerates the icon set and re-tests actool
 ```
 
@@ -107,7 +107,9 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
 
 ### Files, scans and photos
 - `ScanVault.prune` keeps the live trip alone; `PhotoStore.prune` walks the shelf
-  too. Read both before "fixing" either. Both guard on `persists`. (§3.6)
+  too. Read both before "fixing" either. Both guard on `persists`, and on
+  every trip having opened: an unreadable trip names no files, so its own look
+  like orphans. (§3.2, §3.6)
 - `ScanVault.nextIndex` is one past the highest, not the count. Pages sort on
   the parsed index, not the filename. (§3.6)
 - Picker results go into slots, never appended as they load. (§3.6)
@@ -128,8 +130,10 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
 - Writes are coalesced. `flush()` dispatches and returns; anything that reads
   its own write uses `flushAndWait()`. A second store needs an explicit
   `snapshot:`. (§3.2)
-- "Nothing saved" and "saved but unreadable" are different. `storageFault`
-  makes `save()` refuse. (§3.2)
+- "Nothing saved" and "saved but unreadable" are different, for the trip, the
+  shelf and the plan. `storageFault` makes the trip's `save()` refuse; the
+  shelf's file is moved aside (`Storage.setAside`), because refusing would lose
+  the trip being closed. `storageNotice` says so on screen. (§3.2)
 - Every `TripSnapshot` field is `decodeIfPresent` with a default, and a check
   strips each key. Adding one without a default loses somebody's trip. (§3.2)
 - `Storage` is the one seam. `Storage.shared` returns `nil`, never a fallback.
@@ -188,6 +192,11 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
 
 ### The trip's shape
 - The itinerary is day offsets; dates come from `date(forDay:)`. (§3.1)
+- The start is a day, `TripDay`, never an instant: midnight in Amsterdam is the
+  day before in New York. Print a page's date from its `dayNumber`, not its
+  `date`. (§3.2)
+- `Calendar.trip` is asked for each time and never held. A `Calendar` keeps the
+  zone it was made in, even with `.autoupdatingCurrent`. (§3.2)
 - `setStart(_:)` shifts every dated record through `TripShift`. A new dated
   collection joins both. Never re-stamp a shift: `SyncMerge` moves the losing
   payload's dates into the winning start's frame, and `apply` moves this
@@ -314,8 +323,8 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
 - "Before you go" is `departureLines`: the last 7 days, live trips, never the
   observer. Every line is computed and is a link; nothing is ticked. Tabs
   switch through `\.openTab`, which drops a tab that's switched off. (§5.1)
-- `meetingLine`, `paceNote` and `letterTally` are the store's, so their
-  clauses are checked. No budget is no verdict. (§3.4, §3.11)
+- `meetingLine`, `separatedHeadline`, `paceNote` and `letterTally` are the
+  store's, so their clauses are checked. No budget is no verdict. (§3.4, §3.11)
 - Push through one `navigationDestination(item:)`, never two stacked
   `isPresented:`. (§5.1)
 - The tabs are kept alive (`KeptTab`). Anything per visit reads `\.isActiveTab`,
@@ -596,6 +605,8 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
 - `Model/` imports no SwiftUI or UIKit, except `DocumentStore`. The crypto stays
   out of it. `run-checks.sh` globs. (§6.1)
 - `TripStore.now` is the clock; `Date()` appears nowhere else in it. (§6.1)
+- A check's guard ends in `break section`, never `return`. Break the code and
+  see a new check fail before believing it. (§6.1)
 - `Shared/` is explicit file references, not picked up automatically. The
   widget needs a physical `Info.plist`. (§10)
 

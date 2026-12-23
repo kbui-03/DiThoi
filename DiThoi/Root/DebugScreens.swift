@@ -370,6 +370,8 @@ enum DebugScreen {
                 // a panel nothing could ever photograph: nothing else puts a
                 // dated record on the shelf.
                 let yearAgo = Calendar.trip.date(byAdding: .year, value: -1, to: store.now) ?? store.now
+                // Day 2 of its own trip: a page is remembered by its day.
+                snapshot.start = Calendar.trip.date(byAdding: .day, value: -1, to: yearAgo) ?? yearAgo
                 snapshot.moments = [Moment(capturedAt: yearAgo, dayNumber: 2, city: "Lisbon",
                                            note: "Custard tarts on the tram steps, still warm",
                                            latitude: 38.7110, longitude: -9.1300)]

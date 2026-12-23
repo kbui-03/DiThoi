@@ -145,7 +145,8 @@ struct SyncPayload: Codable, Equatable {
 /// per-field: they are set together on one screen, and a half-and-half result
 /// (one phone's dates, the other's budget) is a trip neither of them chose.
 struct TripSettings: Codable, Equatable {
-    var start: Date
+    /// A day, not an instant: the other phone may be in another zone.
+    @TripDay var start: Date
     var dayCount: Int
     var budget: Double
     var homeCurrency: Currency

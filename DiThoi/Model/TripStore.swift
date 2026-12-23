@@ -36,7 +36,13 @@ final class TripStore: ObservableObject {
     /// `ArrivalFlow`: `beginNextTrip` sets this false.
     @Published var hasOpened: Bool { didSet { save() } }
     @Published var role: Traveller { didSet { save(); bookInputsChanged() } }
-    @Published private(set) var start: Date { didSet { save() } }
+    /// Kept as a day and read as `start`: midnight of it, where the phone is
+    /// now. See `TripDay`.
+    @Published private var departureDay: TripDay { didSet { save() } }
+    private(set) var start: Date {
+        get { departureDay.wrappedValue }
+        set { departureDay = TripDay(wrappedValue: newValue) }
+    }
     @Published private(set) var dayCount: Int { didSet { save() } }
     @Published var budget: Double { didSet { touchSettings(); save() } }
     @Published var homeCurrency: Currency { didSet { touchSettings(); save() } }
@@ -195,6 +201,30 @@ final class TripStore: ObservableObject {
     /// so on screen rather than running on an empty trip in silence.
     @Published private(set) var storageFault = false
 
+    /// What to say when something saved here wouldn't open. Nil when it all did.
+    ///
+    /// Each says what is safe before it says what to do. The live trip comes
+    /// first when both are true: that one also means nothing written now is
+    /// kept, which is the thing somebody has to know before they start typing.
+    struct StorageNotice: Equatable {
+        var title: String
+        var message: String
+    }
+
+    var storageNotice: StorageNotice? {
+        if storageFault {
+            return StorageNotice(
+                title: "Your trip wouldn't open",
+                message: "It's still on this phone, with its photos and scans. Close the app and open it again. Until the trip opens, nothing you write here is saved.")
+        }
+        if library.storageFault {
+            return StorageNotice(
+                title: "Your finished trips wouldn't open",
+                message: "They're still on this phone, with their photos. Close the app and open it again.")
+        }
+        return nil
+    }
+
     // MARK: - Init
 
     /// - Parameters:
@@ -256,7 +286,7 @@ final class TripStore: ObservableObject {
             closedOn = snapshot.closedOn
             hasOpened = snapshot.hasOpened
             role = snapshot.role
-            start = snapshot.start
+            departureDay = TripDay(wrappedValue: snapshot.start)
             dayCount = snapshot.dayCount
             budget = snapshot.budget
             homeCurrency = snapshot.homeCurrency
@@ -292,7 +322,7 @@ final class TripStore: ObservableObject {
             //
             // `clock` the parameter, not `now` — no member of self is reachable
             // until every stored property is initialised.
-            let defaultStart = Calendar.trip.startOfDay(for: clock())
+            let defaultStart = TripDay(wrappedValue: clock())
             tripID = UUID()
             tripName = ""
             participant = .one
@@ -303,7 +333,7 @@ final class TripStore: ObservableObject {
             closedOn = nil
             hasOpened = false
             role = .one
-            start = defaultStart
+            departureDay = defaultStart
             dayCount = TripTemplate.someonesLeaving.suggestedDays
             budget = 0
             homeCurrency = .eur
@@ -1528,6 +1558,24 @@ final class TripStore: ObservableObject {
         /// Agreed in another stop. Not the point any more: nobody is walking
         /// 600 km to a temple gate.
         case elsewhere(was: String, nights: Int)
+    }
+
+    /// Separated's headline: "Go to the / gate by the bridge", or something
+    /// true when there is no gate and no bridge.
+    ///
+    /// The old version was `"Go to the\n" + detail.components(separatedBy: ",").first ?? "meeting point"`,
+    /// and the fallback was unreachable: splitting `""` answers `[""]`, never
+    /// nil, so a blank trip read "Go to the" over an empty line. Exactly the
+    /// shape of `DayDetailView.cityName`'s `?? plan?.city`, which had the same
+    /// bug for the same reason — a `??` behind a split can only fire if the
+    /// split can actually produce nothing.
+    var separatedHeadline: String {
+        guard hasCurrentMeetingPoint else { return "Stay where\nyou are" }
+        let spot = meeting.detail
+            .components(separatedBy: ",")
+            .first?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return spot.isEmpty ? "Go to\n\(meeting.place)" : "Go to the\n\(spot)"
     }
 
     /// The trip day a moment belongs to, counting the small hours as the
@@ -3557,6 +3605,10 @@ final class TripStore: ObservableObject {
     /// was "12 pages" in the Book tab's corner over a row saying "34 pages".
     var nightsWritten: Int { myEntries.count }
 
+    /// Whether a trip off the shelf has a book to open: it printed one, or
+    /// somebody wrote in it before books were switched off.
+    var hasBookToReopen: Bool { features.printedBooks || nightsWritten > 0 }
+
     /// The night a page written now belongs to: today, or — before 05:00 —
     /// yesterday. Nil before the first night has begun, which includes the
     /// small hours of day 1.
@@ -4703,18 +4755,31 @@ final class TripStore: ObservableObject {
     /// spreads draw real photographs, so a prune that read only the live
     /// journal would take the pictures out of every finished book. The set is
     /// assembled here rather than at the call site so there is one answer.
-    var referencedPhotoIDs: Set<String> {
+    var referencedPhotoIDs: Set<String> { photoReferences.ids }
+
+    /// The same set, and whether it can be trusted to be all of them.
+    ///
+    /// `complete` is false when there is a trip on this phone that couldn't be
+    /// read: the live one, the shelf, or one book on it. An unreadable trip
+    /// names nothing, so its photographs look like orphans, and the prune took
+    /// every one of them on the next wake while the trip itself sat safe on
+    /// disk waiting for a build that could open it.
+    private var photoReferences: (ids: Set<String>, complete: Bool) {
+        var complete = !storageFault && !library.hidesTrips
         // Every photograph on a page, not just the first — a page's extra
         // photographs are as much the book as its main one, and a prune that
         // read only `photoID` would take them on the next wake.
         var ids = Set(journal.flatMap(\.allPhotoIDs))
         ids.formUnion(moments.compactMap(\.photoID))
         for shelved in library.shelf {
-            guard let snapshot = TripSnapshot.decode(shelved.snapshot) else { continue }
+            guard let snapshot = TripSnapshot.decode(shelved.snapshot) else {
+                complete = false
+                continue
+            }
             ids.formUnion(snapshot.journal.flatMap(\.allPhotoIDs))
             ids.formUnion(snapshot.moments.compactMap(\.photoID))
         }
-        return ids
+        return (ids, complete)
     }
 
     /// Called once on launch. Cheap — a directory listing and a set difference.
@@ -4723,7 +4788,11 @@ final class TripStore: ObservableObject {
         // A store that can't write is a reader looking at an archive, so it
         // deletes nothing on the way past.
         guard persists else { return 0 }
-        return PhotoStore.shared.prune(keeping: referencedPhotoIDs)
+        // Nor does one that can't see every trip. A leftover file costs space;
+        // a deleted one was somebody's photograph.
+        let named = photoReferences
+        guard named.complete else { return 0 }
+        return PhotoStore.shared.prune(keeping: named.ids)
     }
 
     /// The documents whose scans are still wanted — the live trip's, and only
@@ -4750,7 +4819,10 @@ final class TripStore: ObservableObject {
         // Same guard, and it matters more here: the shelf's reader store holds
         // a *different* trip's document ids, so a prune from one would take the
         // live trip's scans with it.
-        guard persists else { return 0 }
+        //
+        // And a trip that wouldn't open has documents this store can't name.
+        // The shelf doesn't come into it: no shelved trip has scans.
+        guard persists, !storageFault else { return 0 }
         return ScanVault.shared.prune(keeping: referencedDocumentIDs)
     }
 
@@ -5000,7 +5072,7 @@ struct TripSnapshot: Codable {
     var closedOn: Date?
     var hasOpened: Bool
     var role: Traveller
-    var start: Date
+    @TripDay var start: Date
     var dayCount: Int
     var budget: Double
     var homeCurrency: Currency
@@ -5132,8 +5204,7 @@ extension TripSnapshot {
 
         role = try c.decodeIfPresent(Traveller.self, forKey: .role) ?? .one
         hasOpened = try c.decodeIfPresent(Bool.self, forKey: .hasOpened) ?? false
-        start = try c.decodeIfPresent(Date.self, forKey: .start)
-            ?? Calendar.trip.startOfDay(for: Date())
+        _start = try c.decodeIfPresent(TripDay.self, forKey: .start) ?? TripDay(wrappedValue: Date())
         dayCount = try c.decodeIfPresent(Int.self, forKey: .dayCount) ?? 1
         budget = try c.decodeIfPresent(Double.self, forKey: .budget) ?? 0
         homeCurrency = try c.decodeIfPresent(Currency.self, forKey: .homeCurrency) ?? .eur

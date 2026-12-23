@@ -323,6 +323,32 @@ Five things about it are load-bearing:
   makes `save()` refuse. On a protected file this stopped being hypothetical:
   "the device is locked" is exactly the case that reads as unreadable.
 
+**Refusing to write was half of it.** Three things still treated an unreadable
+file as an empty one, and each of them deleted something for good:
+
+- **The prunes.** They run on every foreground. A trip that wouldn't open names
+  no photographs and no documents, so everything it owned looked like an
+  orphan: the JSON survived and every picture and passport scan it pointed at
+  was deleted. `pruneOrphanedPhotos()` now needs every trip on the phone to
+  have opened (the live one, the shelf, and each book on it), and
+  `pruneOrphanedScans()` needs the live one. A leftover file costs space.
+- **The shelf.** `TripLibrary.load()` had no third answer. An unreadable shelf
+  was `[]`, the prune then took its books' photographs, and the next trip closed
+  was written over the file. It has a `storageFault` of its own now. It can't
+  answer the way the trip does, though: refusing to write would lose the trip
+  being closed, which `beginNextTrip` clears a moment later. So `archive` reads
+  the file once more, in case it was only locked at launch, and if it still
+  won't open moves it to `dithoi.library.v1.unreadable-<uuid>`
+  (`Storage.setAside`) and starts a new one beside it. While one of those
+  exists `hidesTrips` is true and no photograph is pruned. `Storage.forget`
+  takes them, so a reset is still a reset. Nothing reads one back yet: a build
+  that can decode it should merge it in and only then remove it. The plan's
+  file does the same.
+- **The screen.** The flag was published "so the app can say so", and nothing
+  did. An unreadable trip looked exactly like a first launch, and somebody could
+  have set up a whole trip that was never going to be saved. `storageNotice` is
+  the sentence, and `RootView` puts it up once a launch.
+
 **`TripSnapshot` decodes field by field with defaults.** All thirty are
 `decodeIfPresent` and a check strips each key in turn; adding a stored property
 without a fallback loses somebody's trip. Relatedly, **what a trip came with is
@@ -393,6 +419,32 @@ silently truncate the plan.
 
 Any new dated collection must be added to `setStart` (through `TripShift`, in
 `Syncing.swift`) or the trip loses its shape.
+
+**The start is a day, not an instant.** It was a `Date`, midnight in the zone it
+was picked in. A trip leaving Amsterdam on 1 April is 31 March, 22:00 UTC, and
+in New York that is 31 March: flying west put every day number one ahead and
+every date one behind, and two phones in different zones read one start as two
+days, so the merge moved the ledger to close a gap that wasn't there. `TripDay`
+keeps the year, month and day, and hands back that day's midnight where the
+phone is now. It is a property wrapper on `TripSnapshot`, `TripSettings` and
+`TripSummary`, so their readers still see a `Date`.
+- **On disk it is that day's midnight in UTC**, under the same key and in the
+  same shape, so there is no migration. A file from an earlier build holds
+  midnight in a zone nobody wrote down. Thirteen hours later every one of those
+  is inside its own day in UTC, from Auckland in summer to Honolulu, and that is
+  how both are read. Samoa, the Line Islands and Chatham's summer fall outside
+  it, for a trip saved before this only.
+- **A page's `date` has the same fault**, being its day's midnight when it was
+  written. The book's heading and "a year ago today" go by `dayNumber`.
+- **`Calendar.trip` is computed, not a `static let`.** A `Calendar` keeps the
+  zone it was made in, so an app still running after a flight turned the day at
+  the last city's midnight. Setting `.autoupdatingCurrent` looks like the fix
+  and isn't: a calendar that has been used reports the new zone's name and goes
+  on calculating in the old one. `TripCalendar` holds one per zone, and the date
+  formatters are keyed on the zone too.
+
+The checks fly round the world for this, by setting `TZ` and resetting the
+system zone.
 
 **The shift reaches the other phone by conversion, not by re-stamping.** The
 shifted records keep their `updatedAt`, and that is now on purpose. The
@@ -991,7 +1043,7 @@ good — invisible only because until now no document could be made by hand.
 `TripStore.pruneOrphanedScans()` runs on every wake beside
 `pruneOrphanedPhotos()`, and both guard on `persists` so the shelf's keyless
 reader — holding a *different* trip's ids — cannot take the live trip's files
-with it.
+with it. Both also stand down when a trip wouldn't open (§3.2).
 
 **The two prunes take deliberately opposite sets, and each doc comment says so.**
 `referencedPhotoIDs` walks the shelf as well as the live trip, because a closed
@@ -1606,7 +1658,8 @@ line for the same reason.
 **Its fallback was unreachable, like `DayDetailView.cityName`'s.** The headline
 was `detail.components(separatedBy: ",").first ?? "meeting point"`, and splitting
 `""` answers `[""]`, never nil. A `??` behind a split only fires if the split can
-produce nothing.
+produce nothing. It is the store's now (`separatedHeadline`), where a check can
+read it.
 
 **Replacement copy for an empty state has to compute its own promises too.** The
 first version of Separated's said "the distance below is still yours, and the
@@ -2351,7 +2404,7 @@ There is no simulator in CI and no XCTest target. Verification is two things:
 ### 6.1 `./Tools/run-checks.sh`
 
 Compiles everything in `DiThoi/Model/` and `Shared/` plus `Tools/VerifyTrip.swift`
-for **macOS** and runs 1,792 assertions — no simulator; the compile takes a
+for **macOS** and runs 1,799 assertions — no simulator; the compile takes a
 few minutes, the run a few seconds. It
 covers trip shape, rate conversion and round-tripping, budget derivation, the
 date-shift invariants, itinerary reflow after all four edit operations, the
@@ -2370,6 +2423,30 @@ It also runs **two stores against one loopback box** — a second phone — and
 asserts they converge: two expenses added offline both survive, the ledgers
 match by id, a delete beats a concurrent edit, the later meeting point wins *and
 is announced*, an itinerary edit crosses over, and a journal entry does not.
+
+**A section that can't start gives up on itself and nothing else.** Seventeen
+guards ended in `return`, from inside `main`. With one stamp missing from the
+fixture the run printed eight FAILs, skipped the last third of the checks and
+exited 0, so anything reading the exit code was told it had passed. The checks
+are in `run()` now, which returns how many failed. A bare `return` in there
+doesn't compile, and a guard ends in `break section`.
+
+**A check has to have been seen failing.** A dozen here passed whatever the code
+did, and none of them looked wrong. The ways it happened, so the next one is
+recognised:
+
+- comparing a value with itself: a snapshot's stamp with the stamp it was just
+  taken from, or a cached book with the same cached book (`freshBookPlan()`);
+- `>=` between an edit's stamp and the one before it. Hand the store a clock,
+  move it, and ask for `>`;
+- a fixture that already agrees: a line stamped Thailand, on a day in Thailand;
+- `try?` before asking for nil, which an error answers as well;
+- a condition that lets itself off: `isEmpty ? … : true`;
+- a copy of a rule that lives in a view. The rule moves to the store
+  (`hasBookToReopen`, `separatedHeadline`) and the view asks for it.
+
+And one result for each claim, not one for each currency. Four rate checks times
+forty-two was about a tenth of the count, and said four things.
 
 The file list is a **glob minus a written-down exclusion list**, not a hand-kept
 enumeration. It used to be by hand, which meant a new file in `Model/` was picked
@@ -2725,6 +2802,11 @@ purpose, so the next person meets them deliberately. The bugs found since are in
   share sheet, which is enough for two people and reuses the sheet the book
   already exports through. What it doesn't give is seeing who has joined, or
   removing them. If the trip ever holds more than two, that is the seam.
+- **A ledger line's day is still worked out from its instant.** The start is a
+  day now (§3.2) and an expense is not: a dinner at 21:00 in Amsterdam on day 1
+  is 02:00 in Bangkok, and files itself under day 2 there. Totals are right;
+  "spent today" and the ledger's day headings can move by one after a long
+  flight. Moments and pages keep a `dayNumber`; an expense would need one.
 - **File protection classes are a no-op on the simulator.** That the trip is a
   file and the preferences are empty is verifiable there; that it is unreadable
   while locked is not.

@@ -62,6 +62,19 @@ and move its line into Added / Changed / Fixed under a v1.1 release heading.
 
 ### Fixed
 
+- **A trip that wouldn't open lost its photos and scans.** The app refused to
+  write over the file, and then the tidy-up on the next foreground deleted
+  everything the file pointed at. The tidy-up waits until every trip on the
+  phone has opened, and the app says "Your trip wouldn't open" instead of
+  looking like a first launch.
+- **A shelf that wouldn't open was treated as an empty one.** Its books' photos
+  were deleted, and the next trip put away was written over it. The file is read
+  again, then kept to one side, and the new trip is shelved beside it.
+- **Flying west moved the trip by a day.** The start was midnight in the city it
+  was picked in, so in New York a trip from Amsterdam was on day 6 when it was on
+  day 5, and the book's pages were dated the day before. The start is a day on
+  the calendar now (`TripDay`). Trips already saved open on the right day. An app
+  left running through a flight picks up the new zone as well.
 - **The forecast compared with the wrong thing.** It said "above the trip
   average" about what the budget allows. It says "€278/day, more than the
   budget's €131 a day", "less than", or "right on" when the two print the same.
@@ -143,6 +156,25 @@ and move its line into Added / Changed / Fixed under a v1.1 release heading.
   (`mergedKeepingArrivals`); a removal still wins.
 - **A letter could say it opened in a stop they skipped.** One that opens on
   a skipped stop's planned days names no place.
+
+### Checks
+
+- **A check that couldn't start ended the whole run, and the run still said it
+  had passed.** Seventeen guards left with `return`, which skipped everything
+  after them and exited 0. They leave their own section now, the rest still
+  runs, and any failure exits 1. A bare `return` there no longer compiles.
+- **A dozen checks passed whatever the code did.** They compared a value with
+  itself, or used a fixture that already agreed. Each was rewritten, then seen
+  failing with its rule broken on purpose. Two were testing copies of rules
+  that lived in views, so Separated's headline (`separatedHeadline`) and
+  whether a shelved trip offers its book (`hasBookToReopen`) are the store's
+  now. Neither changed on screen.
+- **Letters, moments and documents are checked for any read-shaped field,** as
+  well as `updatedAt` and `deletedAt`, by part of the name.
+- **1,799 assertions, from 1,972.** Nothing stopped being covered: the exchange
+  rate checks ran four times for each of 42 currencies and are three now, each
+  naming the currencies that fail, and the exact repeats are gone. How to write
+  one that can fail is in [architecture.md](architecture.md) §6.1.
 
 ## [v1.1] — to-do
 
@@ -226,6 +258,10 @@ Items carried over from the v1 known issues say so.
 
 ### Onboarding and the shelf
 
+- [ ] **Must · A shelved trip with printed books off offers a book it can't
+  open.** If pages were written, "The book" is on the list, but the plan is
+  empty without `printedBooks`, so it says "Nothing in it yet. Write one
+  tonight" about a trip that is over, and the pages can't be read from there.
 - [ ] **Nice · Pairing at the end of onboarding can't happen in this build,**
   so the invite step is skipped silently. Say once, on the Trip screen, that
   the second phone is not connected and what that means for letters.
