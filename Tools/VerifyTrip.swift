@@ -17,6 +17,25 @@ import CoreText
 struct Verify {
     @MainActor
     static func main() async {
+        let failures = await run()
+
+        // Before `exit`, not in a `defer` — `exit` doesn't unwind, so a defer
+        // here would never run and the scratch would quietly become permanent.
+        Storage.discardScratch()
+
+        print(failures == 0 ? "\nALL CHECKS PASSED" : "\n\(failures) CHECK(S) FAILED")
+        exit(failures == 0 ? 0 : 1)
+    }
+
+    /// Every check, and how many failed.
+    ///
+    /// Returns a number so that a section can't leave with a bare `return`: it
+    /// doesn't compile. Seventeen guards did, from inside `main`. One stamp
+    /// missing from the fixture printed FAIL, skipped every check after it, and
+    /// the process exited 0. A guard ends in `break section`, which gives up on
+    /// its own section and no other.
+    @MainActor
+    private static func run() async -> Int {
         // Unbuffered, so a crash mid-run still shows which check it died on.
         setbuf(stdout, nil)
 
@@ -45,6 +64,15 @@ struct Verify {
             if !condition { failures += 1 }
         }
         func near(_ a: Double, _ b: Double, _ tolerance: Double = 0.005) -> Bool { abs(a - b) < tolerance }
+        /// The fields that would let a type be merged, or say somebody had
+        /// looked at it. By part of a name, so `readAt` and `lastSeen` are both
+        /// caught without anybody having listed them.
+        func telltaleFields(of value: Any) -> [String] {
+            Mirror(reflecting: value).children.compactMap(\.label).filter { label in
+                ["updated", "deleted", "opened", "received", "read", "seen"]
+                    .contains { label.lowercased().contains($0) }
+            }
+        }
         /// No gaps, no overlaps, starting on day 1 — the invariant reflow exists to keep.
         func isContiguous(_ itinerary: ItineraryDocument) -> Bool {
             var cursor = 1
@@ -91,20 +119,24 @@ struct Verify {
         // worth checking. The live values on the day it was written all sit well
         // inside the band; the failures it catches are decimal points, lost
         // thousands and an inverted table.
-        for currency in Currency.allCases where currency != .eur {
-            let anchor = RateSnapshot.builtIn.perEuro(currency)
-            check("the rate the app shipped with is believable about \(currency.code)",
-                  RatesService.isPlausible(anchor, for: currency))
-            check("a \(currency.code) rate out by a thousand is not",
-                  !RatesService.isPlausible(anchor * 1000, for: currency))
-            check("nor one out by a thousand the other way (\(currency.code))",
-                  !RatesService.isPlausible(anchor / 1000, for: currency))
-            // Ordinary drift still has to get through, or the app pins itself
-            // to the figures it was built with and the disclaimer starts lying.
-            check("but ordinary drift still gets through (\(currency.code))",
-                  RatesService.isPlausible(anchor * 1.4, for: currency)
-                  && RatesService.isPlausible(anchor * 0.7, for: currency))
+        //
+        // One check for each kind of mistake, naming the currencies that got it
+        // wrong. It was four per currency, a tenth of the count for one formula.
+        func currencies(where wrong: (Currency, Double) -> Bool) -> [String] {
+            Currency.allCases.filter { $0 != .eur && wrong($0, RateSnapshot.builtIn.perEuro($0)) }.map(\.code)
         }
+        let tooHigh = currencies { RatesService.isPlausible($1 * 1000, for: $0) }
+        check("a rate out by a thousand is refused, in every currency", tooHigh.isEmpty,
+              tooHigh.joined(separator: " "))
+        let tooLow = currencies { RatesService.isPlausible($1 / 1000, for: $0) }
+        check("and so is one out by a thousand the other way", tooLow.isEmpty,
+              tooLow.joined(separator: " "))
+        // Ordinary drift still has to get through, or the app pins itself
+        // to the figures it was built with and the disclaimer starts lying.
+        let pinned = currencies {
+            !RatesService.isPlausible($1 * 1.4, for: $0) || !RatesService.isPlausible($1 * 0.7, for: $0)
+        }
+        check("but ordinary drift still gets through", pinned.isEmpty, pinned.joined(separator: " "))
         // Forty currencies, so the per-currency facts are a table now. Every
         // case has a row and a built-in anchor, or it formats as its own code
         // and converts one-to-one with the euro.
@@ -421,11 +453,11 @@ struct Verify {
             check("a payer has a name on it", store.label(for: .two) == "Sam")
             check("and 'both' isn't a person", store.label(for: .both) == "Both")
 
+            let settingsStamp = store.settingsUpdatedAt
             store.rename(.one, to: "Kim")
             check("renaming a slot takes", store.name(for: .one) == "Kim")
             check("and leaves the other alone", store.name(for: .two) == "Sam")
-            check("and doesn't touch the settings",
-                  store.snapshot.settingsUpdatedAt == store.settingsUpdatedAt)
+            check("and doesn't touch the settings", store.settingsUpdatedAt == settingsStamp)
 
             store.rename(.one, to: "   ")
             check("a blank rename is refused", store.name(for: .one) == "Kim")
@@ -687,6 +719,8 @@ struct Verify {
             blank.setMeetingPoint(MeetingPoint(place: "   ", detail: "", localScript: "",
                                                setAt: blank.now))
             check("a place of nothing but spaces is still nowhere", !blank.meeting.isSet)
+            check("so Separated sends nobody anywhere",
+                  blank.separatedHeadline == "Stay where\nyou are", blank.separatedHeadline)
 
             blank.setMeetingPoint(MeetingPoint(place: "The bridge", detail: "north end",
                                                localScript: "", setAt: blank.now))
@@ -699,8 +733,16 @@ struct Verify {
             // screen read "Go to the" over a blank line. Same shape as
             // `DayDetailView.cityName` — a `??` behind a split only fires if the
             // split can produce nothing.
-            check("splitting an empty detail answers a blank, never nil",
-                  "".components(separatedBy: ",").first == "")
+            check("Separated leads with the spot", blank.separatedHeadline == "Go to the\nnorth end",
+                  blank.separatedHeadline)
+            blank.setMeetingPoint(MeetingPoint(place: "The bridge", detail: "north end, by the steps",
+                                               localScript: "", setAt: blank.now))
+            check("and only the first part of it", blank.separatedHeadline == "Go to the\nnorth end",
+                  blank.separatedHeadline)
+            blank.setMeetingPoint(MeetingPoint(place: "The bridge", detail: "  ",
+                                               localScript: "", setAt: blank.now))
+            check("with no spot it names the place, never a blank line",
+                  blank.separatedHeadline == "Go to\nThe bridge", blank.separatedHeadline)
         }
 
         print("— where they have met before —")
@@ -872,7 +914,7 @@ struct Verify {
             // Same number, different country — the line matches, the name on
             // the label doesn't, which is the whole point of keeping `country`.
             check("the EU answers 112 everywhere",
-                  ["Portugal", "Netherlands", "Spain", "Greece"].allSatisfy {
+                  ["Portugal", "Netherlands", "Spain", "Greece", "Belgium"].allSatisfy {
                       CountryFacts.lookup($0)?.emergencyLine == "112 for anything"
                   })
             check("but each one still says its own name",
@@ -1275,13 +1317,18 @@ struct Verify {
             let held = TripStore(storeKey: nil, ritual: SilentRitualScheduler())
             held.hasOpened = true
             held.tripName = "The one already here"
+            held.letters = Array(CheckTrip.letters(start: held.start).prefix(1))
             let shelfBefore = held.library.shelf.count
-            held.joinTrip(joined, as: .one)
+            let cost = held.joiningDiscards(becoming: .two)
+            check("joining in the same slot costs no letters",
+                  held.joiningDiscards(becoming: .one).letters == 0)
+            held.joinTrip(joined, as: .two)
             check("an open trip goes to the shelf rather than being lost",
                   held.library.shelf.count == shelfBefore + 1,
                   "\(shelfBefore) → \(held.library.shelf.count)")
             check("and what it cost was counted before it was spent",
-                  held.tripID == joined)
+                  cost.shelvesTrip && cost.letters == 1 && held.letters.isEmpty,
+                  "said \(cost.letters) of 1, \(held.letters.count) left")
 
             // Following the same link twice is ordinary — it is a message in
             // somebody's chat app — and must not shelve the trip and start over.
@@ -1783,12 +1830,9 @@ struct Verify {
             check("and doesn't open in Chiang Mai", arrived.isEmpty && hers.letters[0].isOpen == false)
 
             // The type that carries it has nowhere to put a read receipt.
-            let sealedFields = Mirror(reflecting: SealedLetter(hers.letters[0], sealedAt: hers.now))
-                .children.compactMap(\.label)
-            check("the drop has no field for whether she read it",
-                  !sealedFields.contains("openedOn") && !sealedFields.contains("openedPlace")
-                  && !sealedFields.contains("receivedAt"),
-                  "\(sealedFields)")
+            let telltale = telltaleFields(of: SealedLetter(hers.letters[0], sealedAt: hers.now))
+            check("the drop has no field for whether she read it", telltale.isEmpty, "\(telltale)")
+            let posted = try? await post.collect(tripID: his.tripID, for: his.role, opening: nil)
 
             // Standing in Sài Gòn is what opens it — nothing else.
             // On the tap itself, and handed back for the stamp screen — not
@@ -1807,10 +1851,12 @@ struct Verify {
             check("a second collection is a no-op",
                   hers.letters.count == 1 && hers.letters[0].isOpen)
 
-            // And nothing she does can travel back up the channel.
+            // And nothing she does can travel back up the channel, asked to
+            // post included. The whole drop, not a count of what's in it.
+            await hers.postLetters()
             let after = try? await post.collect(tripID: his.tripID, for: his.role, opening: nil)
             check("her read state never reaches his drop",
-                  (after?.letters.count ?? 0) == 1)
+                  posted?.letters.count == 1 && after == posted)
 
             // J9 · a place she has already passed is a dead condition.
             var moment = hers.letterMoment
@@ -1942,8 +1988,12 @@ struct Verify {
             var openFailed = false
             do { _ = try empty.open(sealed) } catch { openFailed = true }
             check("opening with no key at all fails", openFailed)
-            check("and does not leave a key behind it",
-                  (try? empty.existingKey()) ?? nil == nil)
+            // Asked without `try?`, which turns an error into the same nil. "No
+            // key yet" is the only status allowed to read as nil; everything
+            // else has to throw, and that is what the whole fix rests on.
+            var left = "an error"
+            do { left = try empty.existingKey() == nil ? "none" : "a key" } catch {}
+            check("and does not leave a key behind it, which is none and not an error", left == "none", left)
 
             // Bytes that were never sealed, and bytes sealed under a different
             // key, both have to come back as undecryptable rather than as
@@ -1960,12 +2010,6 @@ struct Verify {
             var garbage: DocumentCrypto.Failure?
             do { _ = try crypto.open(Data([0, 1, 2, 3])) } catch { garbage = error as? DocumentCrypto.Failure }
             check("and neither can rubbish", garbage == .undecryptable)
-
-            // "No key yet" is the only status allowed to read as nil. Everything
-            // else has to throw, because that is the distinction the whole fix
-            // rests on.
-            check("an absent key is nil, not an error",
-                  ((try? empty.existingKey()) ?? nil) == nil)
         }
 
         print("— changing hands empties the letterbox —")
@@ -2399,15 +2443,11 @@ struct Verify {
             // trail is unconditional; the other three ask the reopened trip
             // rather than the frozen summary, so a trip that never had a ledger
             // doesn't offer one.
-            func offersBook(_ trip: TripStore) -> Bool {
-                trip.features.printedBooks || trip.nightsWritten > 0
-            }
-
             let packed = TripStore(storeKey: nil, snapshot: CheckTrip.snapshot(),
                                    ritual: SilentRitualScheduler())
             let reopened = TripStore(storeKey: nil, snapshot: packed.snapshot,
                                      ritual: SilentRitualScheduler())
-            check("a reopened packed trip offers its book", offersBook(reopened))
+            check("a reopened packed trip offers its book", reopened.hasBookToReopen)
             check("and its letters", reopened.lettersVisible)
             check("and its ledger", reopened.features.sharedLedger)
 
@@ -2419,7 +2459,10 @@ struct Verify {
             thin.letters = []
             let money = TripStore(storeKey: nil, snapshot: thin,
                                   ritual: SilentRitualScheduler())
-            check("a trip that printed nothing doesn't offer a book", !offersBook(money))
+            check("a trip that printed nothing doesn't offer a book", !money.hasBookToReopen)
+            // Pages somebody wrote before switching the books off are still pages.
+            money.journal = packed.journal.filter { $0.author == money.role }
+            check("unless somebody wrote in it", money.hasBookToReopen)
             check("and one with no letters doesn't offer letters", !money.lettersVisible)
             check("but the ledger it did keep still opens", money.features.sharedLedger)
 
@@ -2830,13 +2873,20 @@ struct Verify {
 
                 // The reason it has to be keyless: a store with a key prunes
                 // the scans against its own documents, which here are none.
+                //
+                // Written straight to disk, not through the seal: this is about
+                // names, and the seal goes to this Mac's Keychain for a key.
                 let passport = UUID()
-                _ = try? ScanVault.shared.write(Data("page".utf8), for: passport, at: 0)
+                try? Data("sealed".utf8).write(to: Storage.directory("Documents")
+                    .appendingPathComponent("\(passport.uuidString)-000.scan"))
+                try? Data("jpeg".utf8).write(to: Storage.directory("Photos")
+                    .appendingPathComponent("plan-photo.jpg"))
                 plan.pruneOrphanedScans()
                 plan.pruneOrphanedPhotos()
-                check("editing a plan never prunes anything",
-                      ScanVault.shared.pageCount(for: passport) == 1)
+                check("editing a plan never prunes a scan", ScanVault.shared.pageCount(for: passport) == 1)
+                check("nor a photograph", PhotoStore.shared.exists("plan-photo"))
                 ScanVault.shared.deleteAll(for: passport)
+                PhotoStore.shared.delete("plan-photo")
 
                 plan.tripName = "Vietnam, slowly"
                 plan.setDayCount(14)
@@ -2916,7 +2966,7 @@ struct Verify {
         }
 
         print("— home cannot drop a pin —")
-        do {
+        section: do {
             // The observer's phone draws the trail, which is the whole point of
             // the tab — and it drew "I'm standing in it" with it. Nothing in the
             // model refused, so a pin dropped from a kitchen in Utrecht earned
@@ -2931,7 +2981,7 @@ struct Verify {
 
             guard let next = home.nextStamp else {
                 check("there was a stamp left to earn", false)
-                return
+                break section
             }
             let earnedBefore = home.earnedStamps.count
             let openBefore = home.letters.filter(\.isOpen).count
@@ -3074,7 +3124,9 @@ struct Verify {
 
         print("— the cards they hand over —")
         do {
-            let cards = TripStore(storeKey: nil, snapshot: store.snapshot,
+            // A clock that moves when it's told to, so "later" can be asked for.
+            var cardClock = Date()
+            let cards = TripStore(storeKey: nil, snapshot: store.snapshot, clock: { cardClock },
                                   ritual: SilentRitualScheduler(),
                                   library: TripLibrary(key: "dithoi.library.checks-cards"))
             check("the packed trip ships five", cards.orderedShowCards.count == 5)
@@ -3107,14 +3159,14 @@ struct Verify {
             // a banner behind it rather than a dialog in front of it. The fresh
             // stamp is the load-bearing half: without it the other phone's
             // tombstone is the later write and merges the card back out.
-            let tombstoned = cards.showCards.first { $0.id == written.id }?.updatedAt
+            let tombstoned = cards.showCards.first { $0.id == written.id }?.updatedAt ?? .distantFuture
+            cardClock.addTimeInterval(60)
             cards.restoreShowCard(written.id)
             check("and taking it back puts it where it was",
                   cards.orderedShowCards.first?.id == written.id,
                   "\(cards.orderedShowCards.map(\.shortName))")
             check("with a stamp later than the delete's, so the merge keeps it",
-                  (cards.showCards.first { $0.id == written.id }?.updatedAt ?? .distantPast)
-                      >= (tombstoned ?? .distantPast))
+                  (cards.showCards.first { $0.id == written.id }?.updatedAt ?? .distantPast) > tombstoned)
             cards.deleteShowCard(written.id)
 
             // Two phones again, because a card written in Hanoi is no use on
@@ -3154,9 +3206,6 @@ struct Verify {
             // honest answer says nothing rather than picking one of four.
             check("Belgium names no language", CountryFacts.lookup("Belgium")?.language == nil)
             check("and neither does India", CountryFacts.lookup("India")?.language == nil)
-            check("nor a country nobody has heard of", CountryFacts.lookup("Freedonia") == nil)
-            check("an emergency number is still there for the ones that say nothing",
-                  CountryFacts.lookup("Belgium")?.emergencyLine == "112 for anything")
 
             // What the editor's first field is labelled, on the trip that ships.
             check("on day 12 the card editor asks for Thai", cards.currentLanguage == "Thai")
@@ -3728,13 +3777,10 @@ struct Verify {
             check("a drop with nowhere sealed to go is refused, not sent in clear",
                   refusal == .noRecipientKey, "\(String(describing: refusal))")
 
-            // And the private half is not in anything that leaves the phone.
-            let payloadFields = Mirror(reflecting: SyncPayload.empty()).children
-                .compactMap(\.label)
-            check("the payload carries no private key",
-                  !payloadFields.contains { $0.lowercased().contains("private") })
+            // And the private half is not in anything that leaves the phone. The
+            // payload's own list is pinned whole, further down.
             let ring = Mirror(reflecting: LetterKeyring.blank).children.compactMap(\.label)
-            check("and the keyring is one public key per slot",
+            check("the keyring that travels is one public key per slot",
                   ring.sorted() == ["one", "two"], "\(ring)")
         }
 
@@ -4545,13 +4591,15 @@ struct Verify {
 
             // And the other half: a stamp is a record, not a guess. Dragging a
             // stop must not re-file what was already spent.
+            // Dated in Korea, so the plan and the stamp disagree.
+            let dragged = blank(withItinerary: true)
             var stamped = line
             stamped.country = "Thailand"
-            let vietnamDay = blank(withItinerary: true)
+            stamped.date = dragged.date(forDay: 60)
             check("a stamped line is never re-resolved",
-                  vietnamDay.country(of: stamped) == "Thailand"
-                      && vietnamDay.leg(forDay: 60)?.country == "South Korea",
-                  vietnamDay.country(of: stamped) ?? "nil")
+                  dragged.country(of: stamped) == "Thailand"
+                      && dragged.leg(forDay: dragged.dayNumber(for: stamped.date))?.country == "South Korea",
+                  dragged.country(of: stamped) ?? "nil")
 
             // The last day of the trip falls inside no leg, the same half-open
             // gap `lastKnownSegment` exists for.
@@ -4620,9 +4668,8 @@ struct Verify {
             legacy.tags = ["food"]
             later.journal = [legacy]
             check("and counts as that city's when tags are suggested",
-                  later.suggestedTags(forDay: 13).contains("food")
-                      || later.cityStamp(forDay: 13) != here,
-                  "\(later.suggestedTags(forDay: 13))")
+                  later.cityStamp(forDay: 13) == here && later.suggestedTags(forDay: 13) == ["food"],
+                  "\(later.cityStamp(forDay: 13)): \(later.suggestedTags(forDay: 13))")
 
             // A stamp is a record, not a guess: where they were that night
             // doesn't change because a stop was dragged later.
@@ -5626,9 +5673,6 @@ struct Verify {
             check("the next trip doesn't teach it again", !reopened.showsHint(.ledgerLine))
             reopened.resetTrip()
             check("a reset forgets it", reopened.showsHint(.ledgerLine))
-
-            let payloadLabels = Mirror(reflecting: store.payload).children.compactMap(\.label)
-            check("this phone's, never on the payload", !payloadLabels.contains("hintsLearned"))
         }
 
         print("— a location failure is an answer —")
@@ -5842,8 +5886,6 @@ struct Verify {
             let count = phone.stamps.live.count
             check("the numbers run one to n with no gaps",
                   numbers() == Array(1...count), "\(numbers())")
-            check("and no two waypoints share one",
-                  Set(numbers()).count == numbers().count)
 
             // Nothing has moved, so nothing should have been renumbered — an
             // un-joined trip has to sort exactly the way it always did.
@@ -5889,7 +5931,7 @@ struct Verify {
         }
 
         print("— what a waypoint costs to take away —")
-        do {
+        section: do {
             let phone = TripStore(storeKey: nil, snapshot: store.snapshot,
                                   ritual: SilentRitualScheduler(),
                                   library: TripLibrary(key: "dithoi.library.checks-waypoints"))
@@ -5899,7 +5941,7 @@ struct Verify {
             // on it.
             guard let earned = phone.earnedStamps.first else {
                 check("there was an earned waypoint", false)
-                return
+                break section
             }
             check("an earned waypoint says why it can't be changed",
                   phone.waypointIsLocked(earned) != nil, "\(phone.waypointIsLocked(earned) ?? "nil")")
@@ -5913,7 +5955,7 @@ struct Verify {
             // said out loud first, with the number.
             guard let hoiAn = phone.stamps.live.first(where: { $0.code == "HOI" }) else {
                 check("there was a Hội An waypoint", false)
-                return
+                break section
             }
             let cost = phone.removalCost(ofWaypoint: hoiAn)
             check("removing one a sealed letter waits on names the letter",
@@ -5941,7 +5983,7 @@ struct Verify {
             // Codes are unique, and short enough for the circle they print in.
             guard let stop = phone.itinerary.allSegments.first(where: { $0.title == "Seoul" }) else {
                 check("there was a Seoul stop", false)
-                return
+                break section
             }
             check("a code already in use is refused",
                   phone.addWaypoint(code: "CEI", city: "Somewhere", arrivalNote: "",
@@ -5958,7 +6000,7 @@ struct Verify {
             // they were asking. The screenshot is what noticed.
             guard let shared = phone.itinerary.allSegments.first(where: { $0.title == "Ayutthaya · Pai" }) else {
                 check("there was a stop naming two places", false)
-                return
+                break section
             }
             check("a stop naming two places shows both its stamps",
                   phone.waypoints(forSegment: shared.id).map(\.code) == ["AYU", "PAI"],
@@ -6032,7 +6074,7 @@ struct Verify {
             // standing in it is the only chance to record one.
             guard let next = blank.nextStamp else {
                 check("there was a waypoint to earn", false)
-                return
+                break section
             }
             check("a typed waypoint starts with no position", !next.hasLocation)
             blank.arrive(at: next)
@@ -6042,7 +6084,7 @@ struct Verify {
         }
 
         print("— removing a stop takes its stamps —")
-        do {
+        section: do {
             let phone = TripStore(storeKey: nil, snapshot: CheckTrip.snapshot(),
                                   ritual: SilentRitualScheduler(),
                                   library: TripLibrary(key: "dithoi.library.checks-stop-removal"))
@@ -6074,7 +6116,7 @@ struct Verify {
             // leave it next, on no stop, reachable from no editor.
             guard let chiangRai = segment("Chiang Rai") else {
                 check("there was a Chiang Rai stop", false)
-                return
+                break section
             }
             check("Chiang Rai's stamp is next before", phone.nextStamp?.code == "CEI")
             check("the stop can be removed", phone.removeSegment(chiangRai.id))
@@ -6167,14 +6209,14 @@ struct Verify {
         }
 
         print("— a day's plan goes where its stop goes —")
-        do {
+        section: do {
             let phone = TripStore(storeKey: nil, snapshot: CheckTrip.snapshot(),
                                   ritual: SilentRitualScheduler(),
                                   library: TripLibrary(key: "dithoi.library.checks-plan-keys"))
             guard let chiangMai = phone.itinerary.allSegments.first(where: { $0.title == "Chiang Mai · Songkran" }),
                   let thailand = phone.legs.first else {
                 check("there was a Chiang Mai stop", false)
-                return
+                break section
             }
             let songkran = phone.plan(forDay: 12)
             check("a plan from the older build is filed under its stop",
@@ -6253,14 +6295,14 @@ struct Verify {
         }
 
         print("— renaming a stop or a country —")
-        do {
+        section: do {
             let phone = TripStore(storeKey: nil, snapshot: CheckTrip.snapshot(),
                                   ritual: SilentRitualScheduler(),
                                   library: TripLibrary(key: "dithoi.library.checks-renames"))
             guard let shared = phone.itinerary.allSegments.first(where: { $0.title == "Ayutthaya · Pai" }),
                   let thailand = phone.legs.first else {
                 check("there was a stop naming two places", false)
-                return
+                break section
             }
             // AYU and PAI find their stop by name, so a rename would have
             // stranded both.
@@ -6311,7 +6353,7 @@ struct Verify {
         }
 
         print("— a typed stop knows where it is —")
-        do {
+        section: do {
             // A slice of the bundled list's own format: countries, then cities
             // by country, largest first.
             let fixture = CityPositions(tsv: """
@@ -6343,7 +6385,7 @@ struct Verify {
                   let chiangMai = typed.addSegment(title: "Chiang Mai", nights: 5, toLeg: typed.legs[0].id),
                   let camp = typed.addSegment(title: "Doi Inthanon camp", nights: 2, toLeg: typed.legs[0].id) else {
                 check("the stops were made", false)
-                return
+                break section
             }
             let bkk = typed.addWaypoint(code: "BKK", city: "Bangkok", arrivalNote: "", toSegment: bangkok.id)
             let cnx = typed.addWaypoint(code: "CNX", city: "Chiang Mai", arrivalNote: "", toSegment: chiangMai.id)
@@ -6383,7 +6425,7 @@ struct Verify {
         }
 
         print("— four holes the review found —")
-        do {
+        section: do {
             let phone = TripStore(storeKey: nil, snapshot: store.snapshot,
                                   ritual: SilentRitualScheduler(),
                                   library: TripLibrary(key: "dithoi.library.checks-holes"))
@@ -6418,7 +6460,7 @@ struct Verify {
             }
             guard let last = solo.stamps.live.first(where: { !$0.earned }) else {
                 check("one waypoint was left unearned", false)
-                return
+                break section
             }
             let openBefore = solo.letters.filter(\.isOpen).count
             check("removing the last unstood-in stop is refused",
@@ -6438,7 +6480,7 @@ struct Verify {
             guard let hoi = reuse.stamps.live.first(where: { $0.code == "HOI" }),
                   let busan = reuse.itinerary.allSegments.first(where: { $0.title == "Busan" }) else {
                 check("there was a Hội An waypoint and a Busan stop", false)
-                return
+                break section
             }
             // Sealed to the *code*, which is the case the guard is about. The
             // packed trip's letter 06 depends on Hội An through the stamp's own
@@ -6686,15 +6728,23 @@ struct Verify {
 
         print("— the book and the rest of the app —")
         do {
-            let phone = TripStore(storeKey: nil, snapshot: store.snapshot,
+            // Emptied of the places `store` has met at by now, or there is no
+            // "before" to look at.
+            var unmet = store.snapshot
+            unmet.meetingPlaces = []
+            unmet.meetingPoint = StampedMeetingPoint(
+                value: MeetingPoint(place: "", detail: "", localScript: "", setAt: .distantPast),
+                updatedAt: .distantPast, setBy: .one)
+            let phone = TripStore(storeKey: nil, snapshot: unmet,
                                   ritual: SilentRitualScheduler(),
                                   library: TripLibrary(key: "dithoi.library.checks-connect"))
 
             // Where we said we'd meet: the list the picker keeps, printed.
             let before = phone.bookPlan
             check("no meeting places, no spread and no contents row",
-                  phone.meetingPlaces.isEmpty ? (before.meetingSpreadCount == 0
-                      && !before.sections.contains { $0.title == "Where we said we'd meet" }) : true)
+                  before.meetingSpreadCount == 0
+                      && !before.sections.contains { $0.title == "Where we said we'd meet" },
+                  "\(before.meetingSpreadCount) spreads")
             for (index, name) in ["The bridge", "Gate 3", "The blue door", "The pier", "Café Ba"].enumerated() {
                 phone.setMeetingPoint(MeetingPoint(place: name, detail: "Detail \(index)",
                                                    localScript: "", setAt: phone.now))
@@ -6836,12 +6886,9 @@ struct Verify {
             // `updatedAt` it cannot conform to `SyncableRecord`, so it cannot
             // be `merged(with:)`, so it cannot be unioned into a payload by
             // somebody tidying. Same trick as the sealed letter's read receipt.
-            let fields = Mirror(reflecting: Moment(capturedAt: phone.now, dayNumber: 1,
-                                                   city: "Bangkok", note: ""))
-                .children.compactMap(\.label)
-            check("a moment has nothing to merge with",
-                  !fields.contains("updatedAt") && !fields.contains("deletedAt"),
-                  "\(fields)")
+            let telltale = telltaleFields(of: Moment(capturedAt: phone.now, dayNumber: 1,
+                                                     city: "Bangkok", note: ""))
+            check("a moment has nothing to merge with, and no read receipt", telltale.isEmpty, "\(telltale)")
 
             // And the observer is standing in their own kitchen.
             let home = TripStore(storeKey: nil, snapshot: store.snapshot,
@@ -6925,28 +6972,32 @@ struct Verify {
             let b = Stamp(code: "CNX", city: "Chiang Mai", index: 1, arrivalNote: "",
                           latitude: cnx.0, longitude: cnx.1)
             check("and a stamp measures with the same one", a.kilometres(to: b) == km)
-            if phone.nextStamp?.hasLocation == false {
-                check("no distance to a waypoint nobody placed",
-                      phone.kilometresToNextStop(fromLatitude: cnx.0, longitude: cnx.1) == nil)
-            } else if let next = phone.nextStamp {
-                check("the distance to the next stop is measured from here",
-                      phone.kilometresToNextStop(fromLatitude: next.latitude, longitude: next.longitude) == 0)
-            }
 
             // "You look close" — a suggestion the dialog still has to confirm.
             let near = TripStore(storeKey: nil, snapshot: store.snapshot,
                                  ritual: SilentRitualScheduler(),
                                  library: TripLibrary(key: "dithoi.library.checks-moments-near"))
             if let next = near.nextStamp {
-                check("no nudge toward a stop nobody placed",
-                      next.hasLocation || near.nearNextStop(latitude: 18.79, longitude: 98.99) == nil)
-                near.stamps = near.stamps.map { stamp in
-                    guard stamp.id == next.id else { return stamp }
-                    var placed = stamp
-                    placed.latitude = 18.7883
-                    placed.longitude = 98.9853
-                    return placed
+                func place(_ latitude: Double, _ longitude: Double) {
+                    near.stamps = near.stamps.map { stamp in
+                        guard stamp.id == next.id else { return stamp }
+                        var placed = stamp
+                        placed.latitude = latitude
+                        placed.longitude = longitude
+                        return placed
+                    }
                 }
+                // Asked from nought-nought, which is where a stop nobody placed
+                // would seem to be.
+                place(0, 0)
+                check("no nudge toward a stop nobody placed",
+                      near.nearNextStop(latitude: 0, longitude: 0) == nil)
+                check("and no distance to one",
+                      near.kilometresToNextStop(fromLatitude: 0, longitude: 0) == nil)
+                place(cnx.0, cnx.1)
+                check("the distance to the next stop is measured from here",
+                      near.kilometresToNextStop(fromLatitude: cnx.0, longitude: cnx.1) == 0
+                          && near.kilometresToNextStop(fromLatitude: bkk.0, longitude: bkk.1) == Int(km.rounded()))
                 check("a fix inside the radius suggests the next stop",
                       near.nearNextStop(latitude: 18.80, longitude: 99.02)?.id == next.id)
                 check("one outside it suggests nothing",
@@ -7169,11 +7220,11 @@ struct Verify {
             check("and nothing kept private is on the payload after all",
                   travels.filter { !$0.isShared }.allSatisfy(\.fields.isEmpty),
                   "a private line naming a payload field is a promise the merge breaks")
-            // The four that must never travel, named so a future field can't
-            // quietly join them without this failing.
-            for absent in ["journal", "letters", "moments", "documents"] {
-                check("  \(absent) is not on the payload", !labels.contains(absent))
-            }
+            // The four that must never travel, held against the list above
+            // rather than the payload: that one already fails on a stray field,
+            // and the way past it is to add the name to the list.
+            check("and nobody has let a private one onto that list",
+                  Set(allowed).isDisjoint(with: ["journal", "letters", "moments", "documents"]))
             // Moments, pins and the trail read a position too, so a line that
             // says only Separated does is a promise the code already broke.
             check("the location line doesn't claim only Separated reads it",
@@ -7940,11 +7991,11 @@ struct Verify {
         }
 
         print("— an edit is all of it or none of it —")
-        do {
+        section: do {
             let store = TripStore(storeKey: nil, snapshot: CheckTrip.snapshot(),
                                   ritual: SilentRitualScheduler())
             guard let target = store.stamps.live.first(where: { !$0.earned }) else {
-                check("a fixture with an unearned waypoint", false); return
+                check("a fixture with an unearned waypoint", false); break section
             }
             let originalCode = target.code
             let draft = store.startLetter(title: "for the last stop",
@@ -7973,10 +8024,12 @@ struct Verify {
             // `BookPlan.build`, which is derived and rebuilt on every read — so
             // the contents list had new identity every pass and nothing could
             // be compared against it. The same reason `Silence.id` is its span.
-            let first = store.bookPlan
-            let second = store.bookPlan
+            // Built twice. `bookPlan` is cached, and read twice it is one book
+            // compared with itself.
+            let first = store.freshBookPlan()
+            let second = store.freshBookPlan()
             check("two builds of one book agree on their sections",
-                  first.sections.map(\.id) == second.sections.map(\.id),
+                  !first.sections.isEmpty && first.sections.map(\.id) == second.sections.map(\.id),
                   "\(first.sections.map(\.id))")
             check("and the ids tell the sections apart",
                   Set(first.sections.map(\.id)).count == first.sections.count)
@@ -8123,11 +8176,8 @@ struct Verify {
             // union it into a `SyncPayload` without first adding the field
             // here, in the open, on purpose. The pinned payload array further
             // down is the other end of the same rope.
-            let fields = Mirror(reflecting: TravelDocument(title: "Passport"))
-                .children.compactMap(\.label)
-            check("a document has nothing to merge with",
-                  !fields.contains("updatedAt") && !fields.contains("deletedAt"),
-                  "\(fields)")
+            let telltale = telltaleFields(of: TravelDocument(title: "Passport"))
+            check("a document has nothing to merge with, and no read receipt", telltale.isEmpty, "\(telltale)")
 
             // A dropped key must cost a field and never the trip. The
             // synthesized decode requires every key, and one missing key throws
@@ -8373,34 +8423,14 @@ struct Verify {
                   Formatting.spelledCount(1, "penny", plural: "pence") == "One penny",
                   Formatting.spelledCount(1, "penny", plural: "pence"))
 
-            // Both headlines, end to end. `dayNumber` clamps to 1...dayCount
-            // and `dayCount` to 1...3650, so one is the reachable degenerate
-            // case on both screens and neither can be nought.
-            check("the book's headline reads on day one",
-                  "\(Formatting.spelledCount(1, "day")) in" == "One day in",
-                  "\(Formatting.spelledCount(1, "day")) in")
-            check("and on a twelfth",
-                  "\(Formatting.spelledCount(12, "day")) in" == "Twelve days in",
-                  "\(Formatting.spelledCount(12, "day")) in")
-            check("the itinerary's headline reads on a one-day trip",
-                  Formatting.spelledCount(1, "day") == "One day")
-            check("and on a sixty-one-day one",
-                  Formatting.spelledCount(61, "day") == "Sixty-one days")
-
-            // Against the live store rather than a literal, so the claim is
-            // that the noun agrees with whatever day the narrative has left it
-            // on — asserting a particular day here reads as a check of this
-            // helper and is really a check of every mutation above it.
-            let day = store.dayNumber
-            check("the live store's book headline agrees with its own day number",
-                  "\(Formatting.spelledCount(day, "day")) in"
-                  .hasSuffix(day == 1 ? "day in" : "days in"),
-                  "day \(day): \(Formatting.spelledCount(day, "day")) in")
-            let span = store.dayCount
-            check("and the itinerary's agrees with its own day count",
-                  Formatting.spelledCount(span, "day")
-                  .hasSuffix(span == 1 ? "day" : "days"),
-                  "\(span): \(Formatting.spelledCount(span, "day"))")
+            // Both headlines read `dayNumber`, which clamps to 1...dayCount, or
+            // `dayCount`, which clamps to 1...3650. So every number either
+            // screen can print, rather than the few somebody thought of.
+            let disagreeing = (1...3_650).filter {
+                !Formatting.spelledCount($0, "day").hasSuffix($0 == 1 ? " day" : " days")
+            }
+            check("the noun agrees on every day a trip can have", disagreeing.isEmpty,
+                  "\(disagreeing.prefix(5))")
         }
 
         print("— the square the book gets —")
@@ -8505,9 +8535,7 @@ struct Verify {
             // while it printed at about 225 — a warning that answered about an
             // axis the book throws away.
             let spec = BookSpec()
-            check("the long edge of a landscape page calls it clean",
-                  !spec.isSoft(square: 2475))
-            check("while the edge that is actually stretched is soft",
+            check("the edge that is actually stretched is soft",
                   spec.isSoft(square: 1856), "\(spec.printedDPI(forSquare: 1856)) dpi")
 
             // Through the readiness the print screen actually reads. The
@@ -8532,7 +8560,7 @@ struct Verify {
         }
 
         print("— a stop they didn't go to —")
-        do {
+        section: do {
             func made(_ key: String) -> (TripStore, [Stamp])? {
                 let phone = TripStore(storeKey: nil, ritual: SilentRitualScheduler(),
                                       library: TripLibrary(key: key))
@@ -8560,7 +8588,7 @@ struct Verify {
             guard let (phone, stops) = made("dithoi.library.checks-skip"),
                   let (other, _) = made("dithoi.library.checks-skip-other") else {
                 check("the trip was made", false)
-                return
+                break section
             }
             let (bkk, pai, hue, hoi) = (stops[0], stops[1], stops[2], stops[3])
             phone.letters = [sealed(1, .stamp("PAI")), sealed(2, .place("Pai")), sealed(3, .stamp("HOI")),
@@ -8672,7 +8700,7 @@ struct Verify {
         }
 
         print("— a stop placed by hand —")
-        do {
+        section: do {
             let fixture = CityPositions(tsv: """
             #\tTH\tThailand
             #\tMM\tMyanmar
@@ -8681,14 +8709,15 @@ struct Verify {
             TH\t19.919\t99.215\t24000\tFang
             MM\t20.450\t99.880\t51553\tTachilek
             """)
-            let phone = TripStore(storeKey: nil, ritual: SilentRitualScheduler(),
+            var placedClock = Date()
+            let phone = TripStore(storeKey: nil, clock: { placedClock }, ritual: SilentRitualScheduler(),
                                   library: TripLibrary(key: "dithoi.library.checks-placed"))
             phone.cityList = { fixture }
             phone.setDayCount(20)
             guard let first = phone.addLeg(country: "Thailand", currency: .thb, firstStop: "Chiang Mai", nights: 3),
                   let village = phone.addSegment(title: "Tha Ton", nights: 2, toLeg: phone.legs[0].id) else {
                 check("the trip was made", false)
-                return
+                break section
             }
             _ = first
             let spot = CityPositions.Position(latitude: 20.06, longitude: 99.36)
@@ -8707,14 +8736,15 @@ struct Verify {
 
             guard let tha = phone.addWaypoint(code: "THA", city: "Tha Ton", arrivalNote: "", toSegment: village.id) else {
                 check("the stamp was made", false)
-                return
+                break section
             }
             check("a village the list doesn't know starts with none", !tha.hasLocation)
-            let before = phone.stamps.first { $0.id == tha.id }?.updatedAt ?? .distantPast
+            let before = phone.stamps.first { $0.id == tha.id }?.updatedAt ?? .distantFuture
+            placedClock.addTimeInterval(60)
             check("and takes the one somebody gives it",
                   phone.updateWaypoint(tha.id, placedAt: spot) && phone.stamps.first { $0.id == tha.id }?.latitude == 20.06)
             check("as an edit, so the other phone gets it",
-                  phone.stamps.first { $0.id == tha.id }.map { $0.updatedAt >= before && $0.updatedAt > .distantPast } == true)
+                  phone.stamps.first { $0.id == tha.id }.map { $0.updatedAt > before } == true)
             check("so the distance to it answers before anybody arrives",
                   phone.kilometresToNextStop(fromLatitude: 19.919, longitude: 99.215) == 22,
                   "\(phone.kilometresToNextStop(fromLatitude: 19.919, longitude: 99.215) ?? -1)")
@@ -8728,7 +8758,7 @@ struct Verify {
         }
 
         print("— arriving opens the letters written from home —")
-        do {
+        section: do {
             // Only the packed trip sets `unlocksLetter`. Everything sealed at
             // home is keyed to a code, a place or the last stamp, and arriving
             // used to leave all of those for the next wake to open unseen.
@@ -8756,7 +8786,7 @@ struct Verify {
                   let hoi = phone.addWaypoint(code: "HOI", city: "Hoi An", arrivalNote: "", toSegment: hoiAn.id)
             else {
                 check("the trip was made", false)
-                return
+                break section
             }
             _ = camp
             check("the map frames the plan, in order, skipping what the list doesn't know",
@@ -9085,11 +9115,6 @@ struct Verify {
                   Set(cleared).count == cleared.count, "\(cleared)")
         }
 
-        // Before `exit`, not in a `defer` — `exit` doesn't unwind, so a defer
-        // here would never run and the scratch would quietly become permanent.
-        Storage.discardScratch()
-
-        print(failures == 0 ? "\nALL CHECKS PASSED" : "\n\(failures) CHECK(S) FAILED")
-        exit(failures == 0 ? 0 : 1)
+        return failures
     }
 }

@@ -56,7 +56,7 @@ check: `Features/` and `Root/` aren't compiled by the checks.
 ## Before you change anything
 
 ```bash
-./Tools/run-checks.sh          # 1,972 model assertions, macOS, no simulator
+./Tools/run-checks.sh          # 1,799 model assertions, macOS, no simulator
 ./Tools/render-icons.sh        # regenerates the icon set and re-tests actool
 ```
 
@@ -323,8 +323,8 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
 - "Before you go" is `departureLines`: the last 7 days, live trips, never the
   observer. Every line is computed and is a link; nothing is ticked. Tabs
   switch through `\.openTab`, which drops a tab that's switched off. (§5.1)
-- `meetingLine`, `paceNote` and `letterTally` are the store's, so their
-  clauses are checked. No budget is no verdict. (§3.4, §3.11)
+- `meetingLine`, `separatedHeadline`, `paceNote` and `letterTally` are the
+  store's, so their clauses are checked. No budget is no verdict. (§3.4, §3.11)
 - Push through one `navigationDestination(item:)`, never two stacked
   `isPresented:`. (§5.1)
 - The tabs are kept alive (`KeptTab`). Anything per visit reads `\.isActiveTab`,
@@ -605,6 +605,8 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
 - `Model/` imports no SwiftUI or UIKit, except `DocumentStore`. The crypto stays
   out of it. `run-checks.sh` globs. (§6.1)
 - `TripStore.now` is the clock; `Date()` appears nowhere else in it. (§6.1)
+- A check's guard ends in `break section`, never `return`. Break the code and
+  see a new check fail before believing it. (§6.1)
 - `Shared/` is explicit file references, not picked up automatically. The
   widget needs a physical `Info.plist`. (§10)
 

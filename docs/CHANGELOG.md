@@ -157,6 +157,25 @@ and move its line into Added / Changed / Fixed under a v1.1 release heading.
 - **A letter could say it opened in a stop they skipped.** One that opens on
   a skipped stop's planned days names no place.
 
+### Checks
+
+- **A check that couldn't start ended the whole run, and the run still said it
+  had passed.** Seventeen guards left with `return`, which skipped everything
+  after them and exited 0. They leave their own section now, the rest still
+  runs, and any failure exits 1. A bare `return` there no longer compiles.
+- **A dozen checks passed whatever the code did.** They compared a value with
+  itself, or used a fixture that already agreed. Each was rewritten, then seen
+  failing with its rule broken on purpose. Two were testing copies of rules
+  that lived in views, so Separated's headline (`separatedHeadline`) and
+  whether a shelved trip offers its book (`hasBookToReopen`) are the store's
+  now. Neither changed on screen.
+- **Letters, moments and documents are checked for any read-shaped field,** as
+  well as `updatedAt` and `deletedAt`, by part of the name.
+- **1,799 assertions, from 1,972.** Nothing stopped being covered: the exchange
+  rate checks ran four times for each of 42 currencies and are three now, each
+  naming the currencies that fail, and the exact repeats are gone. How to write
+  one that can fail is in [architecture.md](architecture.md) §6.1.
+
 ## [v1.1] — to-do
 
 From a page-by-page review on 7 November 2026, read against the code rather
@@ -239,6 +258,10 @@ Items carried over from the v1 known issues say so.
 
 ### Onboarding and the shelf
 
+- [ ] **Must · A shelved trip with printed books off offers a book it can't
+  open.** If pages were written, "The book" is on the list, but the plan is
+  empty without `printedBooks`, so it says "Nothing in it yet. Write one
+  tonight" about a trip that is over, and the pages can't be read from there.
 - [ ] **Nice · Pairing at the end of onboarding can't happen in this build,**
   so the invite step is skipped silently. Say once, on the Trip screen, that
   the second phone is not connected and what that means for letters.

@@ -1560,6 +1560,24 @@ final class TripStore: ObservableObject {
         case elsewhere(was: String, nights: Int)
     }
 
+    /// Separated's headline: "Go to the / gate by the bridge", or something
+    /// true when there is no gate and no bridge.
+    ///
+    /// The old version was `"Go to the\n" + detail.components(separatedBy: ",").first ?? "meeting point"`,
+    /// and the fallback was unreachable: splitting `""` answers `[""]`, never
+    /// nil, so a blank trip read "Go to the" over an empty line. Exactly the
+    /// shape of `DayDetailView.cityName`'s `?? plan?.city`, which had the same
+    /// bug for the same reason — a `??` behind a split can only fire if the
+    /// split can actually produce nothing.
+    var separatedHeadline: String {
+        guard hasCurrentMeetingPoint else { return "Stay where\nyou are" }
+        let spot = meeting.detail
+            .components(separatedBy: ",")
+            .first?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return spot.isEmpty ? "Go to\n\(meeting.place)" : "Go to the\n\(spot)"
+    }
+
     /// The trip day a moment belongs to, counting the small hours as the
     /// night before — `nightDay`'s rule, unclamped. A point agreed at 23:00 is
     /// still tonight's at 01:00, and the morning after is a new day.
@@ -3586,6 +3604,10 @@ final class TripStore: ObservableObject {
     /// book's pages also hold the title, the openers and the back — so this
     /// was "12 pages" in the Book tab's corner over a row saying "34 pages".
     var nightsWritten: Int { myEntries.count }
+
+    /// Whether a trip off the shelf has a book to open: it printed one, or
+    /// somebody wrote in it before books were switched off.
+    var hasBookToReopen: Bool { features.printedBooks || nightsWritten > 0 }
 
     /// The night a page written now belongs to: today, or — before 05:00 —
     /// yesterday. Nil before the first night has begun, which includes the

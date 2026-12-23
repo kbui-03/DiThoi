@@ -1658,7 +1658,8 @@ line for the same reason.
 **Its fallback was unreachable, like `DayDetailView.cityName`'s.** The headline
 was `detail.components(separatedBy: ",").first ?? "meeting point"`, and splitting
 `""` answers `[""]`, never nil. A `??` behind a split only fires if the split can
-produce nothing.
+produce nothing. It is the store's now (`separatedHeadline`), where a check can
+read it.
 
 **Replacement copy for an empty state has to compute its own promises too.** The
 first version of Separated's said "the distance below is still yours, and the
@@ -2403,7 +2404,7 @@ There is no simulator in CI and no XCTest target. Verification is two things:
 ### 6.1 `./Tools/run-checks.sh`
 
 Compiles everything in `DiThoi/Model/` and `Shared/` plus `Tools/VerifyTrip.swift`
-for **macOS** and runs 1,972 assertions — no simulator; the compile takes a
+for **macOS** and runs 1,799 assertions — no simulator; the compile takes a
 few minutes, the run a few seconds. It
 covers trip shape, rate conversion and round-tripping, budget derivation, the
 date-shift invariants, itinerary reflow after all four edit operations, the
@@ -2422,6 +2423,30 @@ It also runs **two stores against one loopback box** — a second phone — and
 asserts they converge: two expenses added offline both survive, the ledgers
 match by id, a delete beats a concurrent edit, the later meeting point wins *and
 is announced*, an itinerary edit crosses over, and a journal entry does not.
+
+**A section that can't start gives up on itself and nothing else.** Seventeen
+guards ended in `return`, from inside `main`. With one stamp missing from the
+fixture the run printed eight FAILs, skipped the last third of the checks and
+exited 0, so anything reading the exit code was told it had passed. The checks
+are in `run()` now, which returns how many failed. A bare `return` in there
+doesn't compile, and a guard ends in `break section`.
+
+**A check has to have been seen failing.** A dozen here passed whatever the code
+did, and none of them looked wrong. The ways it happened, so the next one is
+recognised:
+
+- comparing a value with itself: a snapshot's stamp with the stamp it was just
+  taken from, or a cached book with the same cached book (`freshBookPlan()`);
+- `>=` between an edit's stamp and the one before it. Hand the store a clock,
+  move it, and ask for `>`;
+- a fixture that already agrees: a line stamped Thailand, on a day in Thailand;
+- `try?` before asking for nil, which an error answers as well;
+- a condition that lets itself off: `isEmpty ? … : true`;
+- a copy of a rule that lives in a view. The rule moves to the store
+  (`hasBookToReopen`, `separatedHeadline`) and the view asks for it.
+
+And one result for each claim, not one for each currency. Four rate checks times
+forty-two was about a tenth of the count, and said four things.
 
 The file list is a **glob minus a written-down exclusion list**, not a hand-kept
 enumeration. It used to be by hand, which meant a new file in `Model/` was picked

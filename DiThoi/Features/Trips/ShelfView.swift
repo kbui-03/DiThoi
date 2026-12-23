@@ -550,7 +550,7 @@ struct ArchivedTripView: View {
                                     .navigationBarTitleDisplayMode(.inline)
                             }
                         }
-                        if archived.features.printedBooks || archived.nightsWritten > 0 {
+                        if archived.hasBookToReopen {
                             browseRow("The book") { BookPreviewView() }
                         }
                         if archived.lettersVisible {
