@@ -66,7 +66,7 @@ compute the number.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│  Features/          43 screens, grouped by tab                 │
+│  Features/          44 screens, grouped by tab                 │
 │  Arrival · Today · Letters · Trail · Money · Book · Papers     │
 │  Home (the observer's three) · Trips (the shelf)               │
 └───────────────────────────┬──────────────────────────────────┘
@@ -2449,6 +2449,15 @@ could still change. `hasOpened` is what ends the flow, so `applySlot()` advances
 to the invite step instead of setting it when there is one. Every entry point is
 skippable and repeatable: Papers, and the "other phone" block in settings.
 
+**Where the step is left out, the Trip screen says so.** `canInvite` is false on
+this build, so the step was dropped without a word, and two people could each
+set up a trip and take them for one. `secondPhoneNote` says it once, on the
+screen onboarding's own copy sends people to: not connected, a trip on the
+other phone is a separate one, and no letter from home can arrive here. The
+letters clause is about the channel and asks only `features.letters`, never
+whether any exist, or the sentence would tell one phone what the other holds
+(§5.3).
+
 **Onboarding splits its commit by reversibility.** `commitNames()` runs on every
 continue; `commitSlot()` — `adopt(_:)`, which deletes letters — runs once at the
 end behind a confirmation naming what is lost. `TripSetupView` called `adopt`
@@ -2463,7 +2472,7 @@ There is no simulator in CI and no XCTest target. Verification is two things:
 ### 6.1 `./Tools/run-checks.sh`
 
 Compiles everything in `DiThoi/Model/` and `Shared/` plus `Tools/VerifyTrip.swift`
-for **macOS** and runs 1,901 assertions — no simulator; the compile takes a
+for **macOS** and runs 1,936 assertions — no simulator; the compile takes a
 few minutes, the run a few seconds. It
 covers trip shape, rate conversion and round-tripping, budget derivation, the
 date-shift invariants, itinerary reflow after all four edit operations, the
@@ -2539,11 +2548,14 @@ To reach a screen without walking a flow (`#if DEBUG`, out of Release):
 xcrun simctl launch <device> com.lovedones.dithoi -resetTrip -screen money
 ```
 
-90 routes. `readmoment` is a moment opened from the trail (with a photograph
+91 routes. `readmoment` is a moment opened from the trail (with a photograph
 under `-seedJournal`), `placestop` the map that places a stop (Tha Ton, which
 the city list doesn't know), and `archivedtrail` the trail as the shelf opens
 it (`archivedmoney` is the ledger the same way, and with no seeds the empty one;
 `archivedpapers` is Papers, which no screen offers on a closed trip).
+`archivedpages` is a shelved trip's pages where it made no book; it and
+`archived` want `-seedItinerary -seedJournal -featuresOff printedBooks`. `home`
+with `-seedItinerary` has two pins, and `-noPins` leaves them out, for "Due in".
 `nextcountry` is the next country's card read before the border, with
 `-seedItinerary` and a `-day` in a country's last two (22, for Vietnam).
 `addexpense -note "Guesthouse" -nights 5` types a stay, which is what draws the
@@ -2667,7 +2679,7 @@ Three traps in the routes themselves, all learned the hard way:
   same argument applies to any conditional warning: a route that can only reach
   the quiet branch signs the screen off having never shown the loud one.
 
-154 screenshots — most screens, some at accessibility sizes — are in
+158 screenshots — most screens, some at accessibility sizes — are in
 [Screenshots/](../Screenshots), at the repository root.
 
 **A Simulator window can stop repainting while the device is fine.** After a
@@ -3697,8 +3709,24 @@ holding the old default is shown `defaultSignature` by
 `HatchPanel` captioned "their trail". It is `TrailPicture` over
 `bookMap()`, the drawing the shelf and the book use, which is nil under two
 located pins; then only the line "Pins only · never a live position" is
-drawn, as the shelf draws nothing. The headline is the last pin's city, then
-the plan's, and on a blank trip, where both are the em-dash, "They're away".
+drawn, as the shelf draws nothing.
+
+**"They're in" is a pin's word, "Due in" is the plan's.** The headline fell
+through from the last pin to `currentCity` and said "They're in Hanoi" about a
+city nobody had pinned. `whereabouts` is the store's now, headline and line
+together. A pin always carries its age ("Since Tuesday", and the date past a
+week, where a weekday would name the wrong one). When the plan has reached a
+later stop than the pin, the line adds "The plan has them in Hanoi by now", so
+an old pin isn't the whole answer; a pin *ahead* of the plan is left alone.
+With no pin it is "Due in", and with no plan either, or in a stop they skipped,
+"They're away".
+
+**The composer's sync line is about this phone.** `lastSyncedAt` is this
+phone's last round, and it was printed as "Their phone last reached wifi 3
+hours ago". `letterTravelNote` says "This phone last synced". Carrying their
+last contact on the payload was the alternative and was refused: when a phone
+was last online is a thing about them that home has never been told, and this
+screen lists what it isn't.
 
 ### 8.4 More than one trip (`Model/TripLibrary.swift`)
 
@@ -3724,6 +3752,12 @@ trip plus cold storage.
   trail as it was" — a drawing of a screen nothing could open. Where they went is
   the record, not a control, and the one part that *was* a control (handing out a
   stamp) was already behind `\.isReadOnly`.
+- **A trip that made no book offers its pages, not a book.** `hasBookToReopen`
+  asked whether anything had been written, but with `printedBooks` off the plan
+  is empty however much was, so the row opened "Write one tonight" on a trip
+  that was over. It asks the plan now, and `hasPagesToReopen` offers
+  `PagesView`: every night, read only, from `pagesByCountry`. No preview and no
+  export, because the switch is still off on a closed trip.
 - A reopened trip draws **no sync tag**: the shelf's store has never synced, so
   `ScreenTag.syncState` answered "not synced yet" about a trip that synced for two
   months and then closed. True of the object, false of the trip.

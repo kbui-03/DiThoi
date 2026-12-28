@@ -510,7 +510,7 @@ struct ArchivedTripView: View {
 
                     // No "printed" / "never printed": the app no longer
                     // orders prints, and the old orders never reached one.
-                    factRow("The book", "\(summary.pageCount) pp")
+                    factRow("The book", summary.pageCount > 0 ? "\(summary.pageCount) pp" : "none this trip")
                     factRow("Nights away", "\(summary.nightsAway)")
                     factRow("Stamps", "\(summary.stampsEarned) of \(summary.stampsTotal)")
                     factRow("Spent", summary.homeCurrency.formatRounded(summary.spentHome))
@@ -552,6 +552,11 @@ struct ArchivedTripView: View {
                         }
                         if archived.hasBookToReopen {
                             browseRow("The book") { BookPreviewView() }
+                        }
+                        // Printed books were off, so there is no book, but the
+                        // pages are still theirs to read.
+                        if archived.hasPagesToReopen {
+                            browseRow("Your pages") { PagesView() }
                         }
                         if archived.lettersVisible {
                             browseRow("Letters") { LettersView() }

@@ -78,7 +78,7 @@ struct ComposeLetterView: View {
                     if store.phase == .during {
                         Panel(border: Palette.a300, fill: Palette.a100) {
                             Mono("This one has to travel", size: 9.5, color: Palette.a700)
-                            Text(travelNote)
+                            Text(store.letterTravelNote)
                                 .font(Typeface.body(12.5))
                                 .foregroundStyle(Palette.a800)
                                 .lineSpacing(4)
@@ -211,25 +211,6 @@ struct ComposeLetterView: View {
     private var countLine: String {
         let words = body_.split { $0.isWhitespace || $0.isNewline }.count
         return "\(Formatting.spelledCount(words, "word", spellingUpTo: 0))"
-    }
-
-    private var travelNote: String {
-        // Their phone's wifi is beside the point when the letter can't leave
-        // this one. `lastSyncedAt` is this phone's round, and it is nil then.
-        if store.lettersAreStuck, let why = store.letterPostProblem {
-            return "\(why) A letter only fires once it reaches their phone, so a place they have already passed never will."
-        }
-        let synced = store.sync.lastSyncedAt.map { "Their phone last reached wifi \(age(of: $0))." }
-            ?? "Their phone hasn't reached wifi yet."
-        return "\(synced) A new letter only lands the next time they're online, so a place they have already passed will never fire."
-    }
-
-    private func age(of date: Date) -> String {
-        // `store.now`, the app's one clock (§6.1): `Date()` here ignored it.
-        let hours = Int(store.now.timeIntervalSince(date) / 3600)
-        if hours < 1 { return "less than an hour ago" }
-        if hours < 24 { return "\(Formatting.spelledCount(hours, "hour", spellingUpTo: 0)) ago" }
-        return "\(Formatting.spelledCount(hours / 24, "day", spellingUpTo: 0)) ago"
     }
 
     /// Only worth saying when the condition has a day behind it — otherwise it

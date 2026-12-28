@@ -36,7 +36,7 @@ DiThoi/Model/      TripStore, Models, SampleTrip (commented out), TripShape,
                    Ritual, LetterDelivery, TripLibrary, DayFacts, LinePrompts,
                    BookScrub, Postcard, AmountEntry, LedgerExport
 DiThoi/Design/     Components, AppLock, ReadOnly
-DiThoi/Features/   43 screens grouped by tab, incl. Arrival/, Home/ and Trips/
+DiThoi/Features/   44 screens grouped by tab, incl. Arrival/, Home/ and Trips/
 DiThoi/Root/       RootView (MainTabs, HomeTabs, KeptTab, ClassicalTabBar),
                    DebugScreens, AppShortcuts, ShareAcceptance,
                    OrientationLock, WidgetGallery
@@ -47,7 +47,7 @@ DiThoiWidget/      WidgetBundle, DayWidget (timeline), MarkMomentControl (iOS 18
 docs/              README, architecture, expansion, CHANGELOG; archive/
 Tools/             run-checks.sh, CheckTrip.swift, VerifyTrip.swift,
                    render-icons.sh, RenderIcons, build-cities.sh
-Screenshots/       154 files: most screens, some at AX sizes
+Screenshots/       158 files: most screens, some at AX sizes
 ```
 
 About 48k lines of Swift, 9k of them checks, no third-party dependencies. Not every model rule is in a
@@ -56,18 +56,18 @@ check: `Features/` and `Root/` aren't compiled by the checks.
 ## Before you change anything
 
 ```bash
-./Tools/run-checks.sh          # 1,901 model assertions, macOS, no simulator
+./Tools/run-checks.sh          # 1,936 model assertions, macOS, no simulator
 ./Tools/render-icons.sh        # regenerates the icon set and re-tests actool
 ```
 
 - Run the checks after touching `Model/` or `Shared/`. They also run two stores
   against one loopback box, which is how sync is verified with no account. (§6.1)
 - Reach any screen with `xcrun simctl launch <device> com.lovedones.dithoi
-  -resetTrip -screen <route>`. There are 90 routes, plus `-day N` (zero or
+  -resetTrip -screen <route>`. There are 91 routes, plus `-day N` (zero or
   negative allowed), `-seedItinerary`, `-seedJournal`, `-seedSpending`,
   `-seedLayover`, `-seedSettlement`, `-seedLetters` (with `-openLetter`), `-seedDraft`, `-noBudget`, `-planned`, `-seedPreTrip`,
   `-featuresOff a,b`, `-skip CODES`, `-unplaced CODES`, `-lastLetter`,
-  `-bottom`, `-meetingDaysAgo N`, `-meetingDetail "…"`, `-seedMeetingHistory` and `-clock HH:mm`. The empty states are half of what there is to look at, which is
+  `-bottom`, `-meetingDaysAgo N`, `-meetingDetail "…"`, `-seedMeetingHistory`, `-noPins` and `-clock HH:mm`. The empty states are half of what there is to look at, which is
   why seeding is a flag, not a route. (§6.2)
 - **Take the screenshots.** Eleven rounds of fully green checks have sat over a
   screen that was wrong. (§6.3)
@@ -187,6 +187,8 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
 - The invite step runs after `commitSlot()`, only when
   `!isObserver && sync.canInvite`. `hasOpened` stays false until it's done.
   (§5.4)
+- Where the invite step is left out, the Trip screen says so: `secondPhoneNote`.
+  Its letters clause asks `features.letters`, never whether any exist. (§5.4)
 - Commits split by reversibility: `commitNames()` on every continue, and
   `commitSlot()` once, behind a confirmation. (§5.4)
 
@@ -579,6 +581,10 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
   (§8.3)
 - The observer's home draws `TrailPicture` over `bookMap()`, nothing under two
   pins, and "They're away" when there is no city to name. (§8.3)
+- `whereabouts`: "They're in" only from a pin, with its age; "Due in" from the
+  plan, and it says so. Never `currentCity` under "They're in". (§8.3)
+- `lastSyncedAt` is this phone's round, and copy says "This phone". The
+  travellers' last contact is never on the payload. (§8.3)
 - Dashed hairlines are a stroked `DashedLine`, never a bordered 1pt box.
   (§3.10)
 - `sealedAt == nil` means draft, and only the decoder defaults it.
@@ -590,6 +596,8 @@ The general lessons behind them are §11; the debt kept on purpose is §7.
   trip leaves the tabs for the shelf. (§8.4)
 - `justShelved` is an event, never persisted. Only `closeTrip()` sets it, and
   `take` checks before it clears. (§8.4)
+- `hasBookToReopen` asks the plan, not the pages. With printed books off the
+  shelf offers `PagesView` (`hasPagesToReopen`): read only, no export. (§8.4)
 - `TripSummary`'s new fields are optional and must stay so. (§8.4)
 - A planned trip is a keyless store in its own file, never synced, built from
   the blank branch. `savePlan()` skips no-op writes; that's load-bearing.

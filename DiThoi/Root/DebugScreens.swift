@@ -1014,7 +1014,15 @@ struct DebugScreenHost: View {
             }
             // The observer's trail picture needs two located pins, and nothing
             // else earns one. No moments: they never reach the observer's phone.
-            if id == "home", DebugScreen.wantsItinerary { DebugScreen.seedWaypoints(into: store) }
+            // Seeded as a traveller: `HomeTabs` has already made this phone the
+            // observer's, and the store refuses an observer's waypoints.
+            // `-noPins` leaves them out, for "Due in".
+            if id == "home", DebugScreen.wantsItinerary,
+               !ProcessInfo.processInfo.arguments.contains("-noPins") {
+                store.participant = .one
+                DebugScreen.seedWaypoints(into: store)
+                store.participant = .writer
+            }
             // A stamp whose stop went in a merge: the stop is taken out of the
             // document directly, the way a merged itinerary would arrive,
             // rather than through `removeSegment`, which takes its stamps.
@@ -1511,10 +1519,23 @@ struct DebugScreenHost: View {
         case "archived":
             // A real encoded snapshot, not `Data()` — the screen now opens what
             // it is handed, so an undecodable blob photographs the "couldn't be
-            // read" branch rather than the trip.
-            ArchivedTripView(trip: store.library.byRecency.first
-                             ?? ShelvedTrip(summary: store.summary,
-                                            snapshot: (try? JSONEncoder().encode(store.snapshot)) ?? Data()))
+            // read" branch rather than the trip. Frozen once the seeds are in:
+            // the screen keeps the first snapshot it is given.
+            if DebugScreen.wantsItinerary, store.legs.isEmpty {
+                Color.clear
+            } else {
+                ArchivedTripView(trip: store.library.byRecency.first
+                                 ?? ShelvedTrip(summary: store.summary,
+                                                snapshot: (try? JSONEncoder().encode(store.snapshot)) ?? Data()))
+            }
+        case "archivedpages":
+            // The pages of a trip that made no book, behind the shelf's "Your
+            // pages". With `-seedItinerary -seedJournal -featuresOff printedBooks`.
+            if DebugScreen.wantsItinerary, store.legs.isEmpty {
+                Color.clear
+            } else {
+                ArchivedTrailPreview(snapshot: store.snapshot, tab: .book)
+            }
         default:
             MainTabs(initialTab: Tab(rawValue: id) ?? .today)
         }
@@ -1539,6 +1560,7 @@ private struct ArchivedTrailPreview: View {
             switch tab {
             case .money: NavigationStack { MoneyView(embedsNavigation: false) }
             case .papers: PapersView(showingSeparated: .constant(false))
+            case .book: NavigationStack { PagesView() }
             default: NavigationStack { TrailView(embedsNavigation: false) }
             }
         }

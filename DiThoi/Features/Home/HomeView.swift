@@ -14,6 +14,7 @@ struct HomeView: View {
     @State private var finishing = false
 
     var body: some View {
+        let whereabouts = store.whereabouts
         NavigationStack {
             VStack(spacing: 0) {
                 Screen(context: .syncState) {
@@ -23,11 +24,11 @@ struct HomeView: View {
                         Mono("Writing side", size: 10.5)
                     }
 
-                    Display(text: whereabouts, size: 38)
+                    Display(text: whereabouts.headline, size: 38)
                         .padding(.top, 10)
                         .padding(.bottom, 4)
 
-                    Aside(text: pinsLine, size: 12.5)
+                    Aside(text: whereabouts.note, size: 12.5)
                         .padding(.bottom, Space.s3)
 
                     // Pins, not a position: which cities the phone
@@ -171,26 +172,6 @@ struct HomeView: View {
         case .during: "Day \(store.dayNumber) of \(store.dayCount)"
         case .after: "The trip is over"
         }
-    }
-
-    private var whereabouts: String {
-        guard store.phase == .during else {
-            return store.phase.isBefore ? "Not gone\nyet" : "They're\nhome"
-        }
-        let city = store.earnedStamps.last?.city ?? store.currentCity
-        // A blank trip has no pin and no stop to name, and `currentCity` is
-        // the em-dash: "They're in —". Away is true without knowing where.
-        guard city != TripStore.unknownPlace, !city.isEmpty else { return "They're\naway" }
-        return "They're in\n\(city)"
-    }
-
-    private var pinsLine: String {
-        let earned = store.earnedStamps.count
-        guard earned > 0 else { return "No pins yet. The first one lands when they do." }
-        guard let last = store.earnedStamps.last, let on = last.earnedOn else {
-            return "\(Formatting.spelledCount(earned, "place", spellingUpTo: 0)) so far."
-        }
-        return "\(Formatting.spelledCount(earned, "place", spellingUpTo: 0)) so far. The last one landed \(on.dayMonth)."
     }
 
     /// The next few that will land, then the last couple that did.

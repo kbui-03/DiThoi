@@ -469,6 +469,21 @@ struct TripHubView: View {
                 .padding(.top, 8)
                 .padding(.bottom, Space.s3)
 
+            // Said here and nowhere else: onboarding drops its invite step on
+            // a build that can't invite, and says nothing about it.
+            if let note = store.secondPhoneNote {
+                Panel(border: Palette.n400) {
+                    Mono(note.title, size: 9.5)
+                    Text(note.body)
+                        .font(Typeface.body(12.5))
+                        .foregroundStyle(Palette.n700)
+                        .lineSpacing(4)
+                        .padding(.top, 5)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.bottom, Space.s2)
+            }
+
             row(title: "Setup",
                 subtitle: "Travellers, dates, currency, what prints at the end",
                 action: "setup") { TripSetupView() }

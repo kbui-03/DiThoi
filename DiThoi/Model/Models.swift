@@ -2054,6 +2054,15 @@ extension Date {
     var stampDate: String { text("dd MMM").uppercased() }
 }
 
+/// One country's worth of written pages, in order. See
+/// `TripStore.pagesByCountry`.
+struct PageRun: Identifiable {
+    /// Nil where the itinerary covers none of these days.
+    let country: String?
+    var pages: [JournalEntry]
+    var id: Int { pages.first?.dayNumber ?? 0 }
+}
+
 /// Money's forecast for the last country: a mono title and a sentence.
 /// See `TripStore.moneyForecast`.
 struct MoneyForecast: Equatable, Sendable {
