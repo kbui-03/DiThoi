@@ -25,6 +25,8 @@ book reader). Built and run on an iPhone 16 Pro simulator (iOS 18.3).
 | [README.md](README.md) | This file — running it, where each designed screen went, decisions |
 | [architecture.md](architecture.md) | How it is built and why |
 | [expansion.md](expansion.md) | What to build next, and what not to |
+| [groups.md](groups.md) | The plan for trips with more than two travellers. Not built yet; comes before accounts |
+| [accounts.md](accounts.md) | The plan for accounts, sharing and restoring on a new phone. Not built yet |
 | [CHANGELOG.md](CHANGELOG.md) | What the app does today, and the known issues |
 | [archive/](archive) | Historical: the August 2026 review, and how the shipped phases were planned |
 | [`../CLAUDE.md`](../CLAUDE.md) | The traps, for whoever edits the code next. It stays at the repository root, which is where Claude Code reads it |
