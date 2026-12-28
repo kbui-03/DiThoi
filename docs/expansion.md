@@ -33,6 +33,11 @@ paid Apple Developer membership, and fixing what the October review found
 
 ### 2.0 Make sync real — 1 week · blocking
 
+> **Replaced on 28 December 2026 by [accounts.md](accounts.md):** accounts on a
+> server instead of CloudKit, so that people on different kinds of phone can meet.
+> Trips for more than two come first, in [groups.md](groups.md).
+> What follows is kept for how it was scoped.
+
 Attach a developer team, create the container, flip the flag — then spend the
 week on everything the loopback transport cannot simulate: partial failure, the
 user signing out of iCloud mid-trip, a first-run race where both phones push an
@@ -136,14 +141,14 @@ only if usage data shows people reaching for the phone specifically for those.
 ### Explicitly not doing
 
 - **Social features, sharing, feeds.** The app's whole posture is that this is
-  private between two people and one person at home. A "share your trip" button
-  would contradict every privacy line in the design.
+  private to the people on the trip and whoever they chose at home. A "share
+  your trip" button would contradict every privacy line in the design.
 - **Gamification of the journal.** Streaks, badges, completion percentages. See
   §2.1 — the design deliberately forgives missed nights and it's right to.
 - **Ads or analytics SDKs.** "Never uploaded, never in anyone's cloud —
   including his" is on the Papers screen. Believe it.
-- **Android/web ports.** Not until there's evidence anyone but these two want
-  it.
+- **A web port.** Not until there's evidence anyone but these two want it. Android
+  is planned now, after [accounts.md](accounts.md).
 
 ---
 
