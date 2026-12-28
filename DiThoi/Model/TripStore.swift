@@ -1595,6 +1595,21 @@ final class TripStore: ObservableObject {
         return "Letters from home reach a paired phone only."
     }
 
+    /// The Trip screen's word about the other phone while nothing joins the
+    /// two. Nil once they can pair, and on the observer's phone.
+    ///
+    /// Onboarding leaves its invite step out where nobody can be invited, and
+    /// did it without a word, so two phones could be set up as two trips by
+    /// people who thought they were one. The letters clause is about the
+    /// channel and never about whether any exist, so it reads the same on both
+    /// travellers' phones (§5.3).
+    var secondPhoneNote: (title: String, body: String)? {
+        guard !isObserver, !sync.isShared else { return nil }
+        var body = "This build can't pair two phones, so what you add here stays here, and a trip set up on theirs is a separate one."
+        if features.letters { body += " Letters from home reach a paired phone only, so none can arrive on this one." }
+        return ("\(otherName)'s phone isn't connected", body)
+    }
+
     var packedSummary: String {
         var clauses = [Formatting.spelledCount(dayCount, "day", spellingUpTo: 0)]
         if !legs.isEmpty {
@@ -2807,6 +2822,82 @@ final class TripStore: ObservableObject {
         return lastPostFailure ?? letterPost.unavailableReason
     }
 
+    /// Where the observer's home screen says they are.
+    ///
+    /// "They're in" is said only from a pin, and always with its age: a pin is
+    /// where they stood once, not where they are. Without one it is "Due in",
+    /// from the plan. The headline used to fall through to the plan and say
+    /// "They're in Hanoi" over "Pins only", about a city nobody had pinned.
+    var whereabouts: (headline: String, note: String) {
+        let pins = earnedStamps
+        let soFar = "\(Formatting.spelledCount(pins.count, "place", spellingUpTo: 0)) so far."
+        guard phase == .during else {
+            let headline = phase.isBefore ? "Not gone\nyet" : "They're\nhome"
+            guard let landed = pins.last?.earnedOn else {
+                return (headline, "No pins yet. The first one lands when they do.")
+            }
+            return (headline, "\(soFar) The last one landed \(landed.dayMonth).")
+        }
+        if let pin = pins.last, let landed = pin.earnedOn, !pin.city.isEmpty {
+            var note = "Since \(pinnedWhen(landed)). \(soFar)"
+            // The plan moved on and no pin followed it. Said as the plan's
+            // word, or an old pin reads as the whole answer.
+            if let planned = plannedCityNow, planned != pin.city,
+               let stop = todaySegment, stop.id != segment(for: pin)?.id,
+               stop.startDay > dayNumber(for: landed) {
+                note += " The plan has them in \(planned) by now."
+            }
+            return ("They're in\n\(pin.city)", note)
+        }
+        if let planned = plannedCityNow {
+            return ("Due in\n\(planned)", "That's the plan, not a pin. The first pin lands when they do.")
+        }
+        // Away is true without knowing where.
+        return ("They're\naway", "No pins yet. The first one lands when they do.")
+    }
+
+    /// The plan's city for today, or nil where it has none to give: a trip
+    /// with nowhere in it, or a stop they said they skipped.
+    private var plannedCityNow: String? {
+        let city = cityNow
+        return city.isEmpty || skippedCities.contains(city) ? nil : city
+    }
+
+    /// "today", "yesterday", "Tuesday", and past a week, where a weekday would
+    /// name the wrong one, "13 April".
+    private func pinnedWhen(_ date: Date) -> String {
+        switch Calendar.trip.days(from: date, to: now) {
+        case ...0: "today"
+        case 1: "yesterday"
+        case 2..<7: date.text("EEEE")
+        default: date.dayMonth
+        }
+    }
+
+    /// The composer's line about a letter written once they have gone.
+    ///
+    /// `lastSyncedAt` is this phone's own last round, and the line says so. It
+    /// read "Their phone last reached wifi 3 hours ago", which this phone has
+    /// no way to know. Their last contact stays off the payload on purpose:
+    /// it would be one more thing home is told about them.
+    var letterTravelNote: String {
+        // When the last round was is beside the point if the letter can't
+        // leave this phone.
+        if lettersAreStuck, let why = letterPostProblem {
+            return "\(why) A letter only fires once it reaches their phone, so a place they have already passed never will."
+        }
+        let synced = sync.lastSyncedAt.map { "This phone last synced \(syncAge($0))." }
+            ?? "This phone hasn't synced yet."
+        return "\(synced) A new letter only lands the next time they're online, so a place they have already passed will never fire."
+    }
+
+    private func syncAge(_ date: Date) -> String {
+        let hours = Int(now.timeIntervalSince(date) / 3600)
+        if hours < 1 { return "less than an hour ago" }
+        if hours < 24 { return "\(Formatting.spelledCount(hours, "hour", spellingUpTo: 0)) ago" }
+        return "\(Formatting.spelledCount(hours / 24, "day", spellingUpTo: 0)) ago"
+    }
+
     /// The traveller's side of the same channel. Anything new arrives sealed and
     /// unopened, and anything already here keeps its own read state — the drop
     /// has no field that could overwrite it.
@@ -3772,9 +3863,33 @@ final class TripStore: ObservableObject {
     /// was "12 pages" in the Book tab's corner over a row saying "34 pages".
     var nightsWritten: Int { myEntries.count }
 
-    /// Whether a trip off the shelf has a book to open: it printed one, or
-    /// somebody wrote in it before books were switched off.
-    var hasBookToReopen: Bool { features.printedBooks || nightsWritten > 0 }
+    /// Whether a trip off the shelf has a book to open, asked of the book.
+    ///
+    /// It asked whether there were pages, and with printed books off the plan
+    /// is empty however many there are. So the shelf's row opened "Nothing in
+    /// it yet. Write one tonight" on a trip that was over.
+    var hasBookToReopen: Bool { !bookPlan.spreads.isEmpty }
+
+    /// Pages written on a trip that makes no book. The shelf offers them as
+    /// pages, because the switch stays off on a closed trip too.
+    var hasPagesToReopen: Bool { !features.printedBooks && nightsWritten > 0 }
+
+    /// This phone's pages front to back, in a run for each country, as
+    /// `PagesView` lists them. A page no country covers has a run without a
+    /// name: a page is never left out because a stop was.
+    var pagesByCountry: [PageRun] {
+        var runs: [PageRun] = []
+        var previous: UUID?
+        for page in myEntries.reversed() {
+            let leg = leg(forDay: page.dayNumber)
+            if runs.isEmpty || leg?.id != previous {
+                runs.append(PageRun(country: leg?.country, pages: []))
+            }
+            runs[runs.count - 1].pages.append(page)
+            previous = leg?.id
+        }
+        return runs
+    }
 
     /// The night a page written now belongs to: today, or — before 05:00 —
     /// yesterday. Nil before the first night has begun, which includes the

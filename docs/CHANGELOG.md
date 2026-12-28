@@ -76,6 +76,12 @@ and move its line into Added / Changed / Fixed under a v1.1 release heading.
   printed but don't dial until they've crossed, and the card says from which
   day they apply. Today's "Thailand is done" panel has a row to the card of the
   country they're now in.
+- **The Trip screen says the other phone isn't connected.** Onboarding leaves
+  its invite step out where nobody can be invited, and did it silently. The
+  screen now says "Lynn's phone isn't connected", that a trip set up on theirs
+  is a separate one, and that letters from home can't arrive on this one
+  (`secondPhoneNote`). It goes once there is somebody to invite, and leaves the
+  letters out on a trip without them.
 
 ### Changed
 
@@ -89,6 +95,21 @@ and move its line into Added / Changed / Fixed under a v1.1 release heading.
 
 ### Fixed
 
+- **A shelved trip with printed books off offered a book it couldn't open.**
+  The row led to "Nothing in it yet. Write one tonight", about a trip that was
+  over, and the pages couldn't be read from there. It is "Your pages" now, and
+  opens every night to read, front to back and by country (`PagesView`), with
+  no preview and no print file. "The book" is offered only where there is one,
+  and its line above says "none this trip" instead of "0 pp".
+- **"They're in Hanoi" was sometimes the plan.** The observer's home says
+  "They're in" only from a pin, with its age ("Since Tuesday"). With no pin it
+  says "Due in Hanoi", and that this is the plan. When the plan has moved on
+  from the last pin, the line adds "The plan has them in Hanoi by now"
+  (`whereabouts`). A stop they skipped is never where they're due.
+- **"Their phone last reached wifi 3 hours ago" was this phone's own sync.**
+  The letter composer says "This phone last synced 3 hours ago"
+  (`letterTravelNote`). Their last contact stays off the payload: it would be
+  one more thing home is told about them.
 - **The separated panel on Papers looked tappable and wasn't.** The place is a
   button now, marked "change" ("pick one" with nothing agreed), and opens the
   picker Today opens. The copy no longer sends anybody to Today.
@@ -236,6 +257,7 @@ and move its line into Added / Changed / Fixed under a v1.1 release heading.
   and every one was caught.
 - **1,901 with the Papers and Separated fixes.** Eleven of the new rules were
   broken on purpose, and every one was caught.
+- **1,936 with the Home mode and Onboarding fixes.**
 
 ## [v1.1] — to-do
 
@@ -264,26 +286,6 @@ Items carried over from the v1 known issues say so.
   trail and Papers with their helper lines gone. The Today fixes are shot at
   the default size only (`v11-today-*`, `v11-meetingpoint-*`): the countdown
   and the picker's two lists still want an AX pass.
-
-### Home mode (the observer)
-
-- [ ] **Should · "They're in Hanoi" is sometimes the plan, not a pin.**
-  `whereabouts` falls back to `currentCity` from the itinerary under a line
-  promising "Pins only". Say "They're in X" only from a pin, with its age
-  ("since Tuesday"), and "Due in X" from the plan.
-- [ ] **Should · "Their phone last reached wifi…"** reads `sync.lastSyncedAt`,
-  which is *this* phone's last round, as the code's own comment says. Say what
-  it is, or carry their last contact on the payload.
-
-### Onboarding and the shelf
-
-- [ ] **Must · A shelved trip with printed books off offers a book it can't
-  open.** If pages were written, "The book" is on the list, but the plan is
-  empty without `printedBooks`, so it says "Nothing in it yet. Write one
-  tonight" about a trip that is over, and the pages can't be read from there.
-- [ ] **Nice · Pairing at the end of onboarding can't happen in this build,**
-  so the invite step is skipped silently. Say once, on the Trip screen, that
-  the second phone is not connected and what that means for letters.
 
 ### Score
 

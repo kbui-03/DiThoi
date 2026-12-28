@@ -2480,9 +2480,35 @@ struct Verify {
             let money = TripStore(storeKey: nil, snapshot: thin,
                                   ritual: SilentRitualScheduler())
             check("a trip that printed nothing doesn't offer a book", !money.hasBookToReopen)
-            // Pages somebody wrote before switching the books off are still pages.
-            money.journal = packed.journal.filter { $0.author == money.role }
-            check("unless somebody wrote in it", money.hasBookToReopen)
+            check("nor pages, when nobody wrote any", !money.hasPagesToReopen && money.pagesByCountry.isEmpty)
+            // Pages somebody wrote before switching the books off are still
+            // pages, but not a book: the row opened an empty one.
+            money.journal = packed.journal
+            check("written pages don't make a book of it", !money.hasBookToReopen)
+            check("they are offered as pages", money.hasPagesToReopen)
+            check("and a trip with its book offers only that", !reopened.hasPagesToReopen)
+            let runs = money.pagesByCountry
+            let read = runs.flatMap(\.pages)
+            check("every page of theirs is there, from the first night, and nobody else's",
+                  read.map(\.dayNumber) == money.myEntries.map(\.dayNumber).sorted()
+                    && read.allSatisfy { $0.author == money.role } && read.count < money.journal.count,
+                  "\(read.map(\.dayNumber))")
+
+            // Thailand, the last night of the trip, which is inside no leg, and
+            // a page past everything the plan covers.
+            func page(_ day: Int) -> JournalEntry {
+                JournalEntry(dayNumber: day, date: money.date(forDay: day), city: "", line: "Day \(day)",
+                             tags: [], hasPhoto: false, author: money.role)
+            }
+            money.journal = [page(61), page(22), page(3), page(20)]
+            check("in a run for each country",
+                  money.pagesByCountry.map(\.country) == ["Thailand", "Vietnam", "South Korea"]
+                    && money.pagesByCountry.map { $0.pages.map(\.dayNumber) } == [[3, 20], [22], [61]],
+                  "\(money.pagesByCountry.map(\.country))")
+            money.itinerary = ItineraryDocument(legs: [])
+            check("and with no plan left they are still all there",
+                  money.pagesByCountry.count == 1 && money.pagesByCountry[0].country == nil
+                    && money.pagesByCountry[0].pages.count == 4)
             check("and one with no letters doesn't offer letters", !money.lettersVisible)
             check("but the ledger it did keep still opens", money.features.sharedLedger)
 
@@ -9615,6 +9641,150 @@ struct Verify {
             check("a no is said as well", told(asking).count == 1 && told(asking)[0].contains("called off settling"),
                   "\(told(asking))")
             clean.erase()
+        }
+
+        print("— what the observer is told about where they are —")
+        do {
+            let fixture = CheckTrip.snapshot()
+            func home(day: Int, _ change: (inout TripSnapshot) -> Void = { _ in }) -> TripStore {
+                var snapshot = fixture
+                snapshot.participant = .writer
+                change(&snapshot)
+                return TripStore(storeKey: nil, snapshot: snapshot,
+                                 clock: { CheckTrip.date(day: day, hour: 20, start: fixture.start) },
+                                 ritual: SilentRitualScheduler())
+            }
+            func unpinned(_ snapshot: inout TripSnapshot) {
+                for index in snapshot.stamps.indices { snapshot.stamps[index].earnedOn = nil }
+            }
+
+            // The last pin is Chiang Mai, day 9 at 17:02.
+            func note(_ day: Int) -> String { home(day: day).whereabouts.note }
+            check("a pin says they're in it", home(day: 9).whereabouts.headline == "They're in\nChiang Mai",
+                  home(day: 9).whereabouts.headline)
+            check("since today", note(9) == "Since today. 4 places so far.", note(9))
+            check("since yesterday", note(10).hasPrefix("Since yesterday. "), note(10))
+            let pinned = CheckTrip.date(day: 9, start: fixture.start)
+            check("from the second day, by the weekday", note(11).hasPrefix("Since \(pinned.text("EEEE")). "), note(11))
+            check("and still on the sixth", note(15).hasPrefix("Since \(pinned.text("EEEE")). "), note(15))
+            // Seven days on, the weekday is today's own name.
+            check("and after that by the date", note(16).hasPrefix("Since \(pinned.dayMonth). "), note(16))
+
+            // The plan is named only where it is another city, in another stop,
+            // begun since the pin. Each of the next three has two of those and
+            // not the third, so no one condition can go unnoticed.
+            let twice = home(day: 10) {
+                unpinned(&$0)
+                if let index = $0.stamps.firstIndex(where: { $0.code == "BKK" }) {
+                    $0.stamps[index].earnedOn = CheckTrip.date(day: 1, start: fixture.start)
+                }
+                $0.itinerary = ItineraryDocument(legs: [Leg(country: "Thailand", currency: .thb, segments: [
+                    Segment(title: "Bangkok", startDay: 1, endDay: 5),
+                    Segment(title: "Ayutthaya", startDay: 5, endDay: 9),
+                    Segment(title: "Bangkok", startDay: 9, endDay: 17)
+                ])])
+            }
+            check("back in the city they pinned, the plan adds nothing",
+                  twice.whereabouts.headline == "They're in\nBangkok" && twice.currentCity == "Bangkok"
+                    && !twice.whereabouts.note.contains("plan"), twice.whereabouts.note)
+            // "Ayutthaya · Pai" starts on day 5, and they went to Pai first.
+            let secondPlace = home(day: 6) {
+                unpinned(&$0)
+                guard let index = $0.stamps.firstIndex(where: { $0.code == "PAI" }) else { return }
+                $0.stamps[index].earnedOn = CheckTrip.date(day: 4, start: fixture.start)
+            }
+            check("nor at the second place of the stop they're in",
+                  secondPlace.whereabouts.headline == "They're in\nPai" && secondPlace.currentCity == "Ayutthaya"
+                    && !secondPlace.whereabouts.note.contains("plan"), secondPlace.whereabouts.note)
+            check("once it has moved on, the pin stands and the plan is named as the plan",
+                  home(day: 22).whereabouts.headline == "They're in\nChiang Mai"
+                    && note(22).hasSuffix("The plan has them in Hanoi by now."), note(22))
+            let early = home(day: 16) {
+                guard let index = $0.stamps.firstIndex(where: { $0.code == "CEI" }) else { return }
+                $0.stamps[index].earnedOn = CheckTrip.date(day: 15, start: fixture.start)
+            }
+            check("a pin ahead of the plan isn't argued with",
+                  early.whereabouts.headline == "They're in\nChiang Rai" && !early.whereabouts.note.contains("plan"),
+                  early.whereabouts.note)
+
+            let due = home(day: 22, unpinned)
+            check("with no pin the plan's city is only due", due.whereabouts.headline == "Due in\nHanoi",
+                  due.whereabouts.headline)
+            check("and the line says whose word it is", due.whereabouts.note.hasPrefix("That's the plan, not a pin."),
+                  due.whereabouts.note)
+            let skipped = home(day: 22) {
+                unpinned(&$0)
+                guard let index = $0.stamps.firstIndex(where: { $0.code == "HAN" }) else { return }
+                $0.stamps[index].skippedOn = CheckTrip.date(day: 21, start: fixture.start)
+            }
+            check("a stop they skipped is not where they're due", skipped.whereabouts.headline == "They're\naway",
+                  skipped.whereabouts.headline)
+            let blank = home(day: 22) {
+                unpinned(&$0)
+                $0.itinerary = ItineraryDocument(legs: [])
+            }
+            check("nor is a trip with nowhere in it", blank.whereabouts.headline == "They're\naway",
+                  blank.whereabouts.headline)
+            check("before they go nobody is anywhere", home(day: -3, unpinned).whereabouts.headline == "Not gone\nyet")
+            check("and the line waits for the first pin",
+                  home(day: -3, unpinned).whereabouts.note == "No pins yet. The first one lands when they do.",
+                  home(day: -3, unpinned).whereabouts.note)
+            check("and afterwards they're home", home(day: 70).whereabouts.headline == "They're\nhome")
+            check("with the last pin by its date, not its age",
+                  note(70) == "4 places so far. The last one landed \(pinned.dayMonth).", note(70))
+
+            print("— whose last sync the letter composer means —")
+            let shut = home(day: 22)
+            check("a letter that can't leave says that, and no time",
+                  shut.letterTravelNote.contains("aren't switched on") && !shut.letterTravelNote.contains("synced"),
+                  shut.letterTravelNote)
+            let kept = Storage.defaults.object(forKey: SyncCoordinator.stampKey)
+            // The loopback box says it isn't a postal service, so one that is.
+            final class OpenPost: LetterDropTransport {
+                let name = "open"
+                var isAvailable: Bool { true }
+                var unavailableReason: String? { nil }
+                func post(_ drop: LetterDrop, to recipient: Traveller, sealingTo key: Data?) async throws {}
+                func collect(tripID: UUID, for recipient: Traveller,
+                             opening key: Curve25519.KeyAgreement.PrivateKey?) async throws -> LetterDrop? { nil }
+            }
+            func posting(syncedHoursAgo hours: Double?) -> TripStore {
+                let now = CheckTrip.date(day: 22, hour: 20, start: fixture.start)
+                Storage.defaults.set(hours.map { now.addingTimeInterval(-$0 * 3600) }, forKey: SyncCoordinator.stampKey)
+                var snapshot = fixture
+                snapshot.participant = .writer
+                return TripStore(storeKey: nil, snapshot: snapshot, clock: { now },
+                                 sync: SyncCoordinator(transport: LoopbackSyncTransport(named: "checks-travel")),
+                                 letterPost: OpenPost(),
+                                 ritual: SilentRitualScheduler())
+            }
+            for (hours, says) in [(nil, "This phone hasn't synced yet."),
+                                  (0.5, "This phone last synced less than an hour ago."),
+                                  (1, "This phone last synced 1 hour ago."),
+                                  (3, "This phone last synced 3 hours ago."),
+                                  (50, "This phone last synced 2 days ago.")] as [(Double?, String)] {
+                let line = posting(syncedHoursAgo: hours).letterTravelNote
+                check("\"\(says)\"", line.hasPrefix(says + " "), line)
+            }
+            Storage.defaults.set(kept, forKey: SyncCoordinator.stampKey)
+        }
+
+        print("— what the Trip screen says about the other phone —")
+        do {
+            var snapshot = CheckTrip.snapshot()
+            let phone = TripStore(storeKey: nil, snapshot: snapshot, ritual: SilentRitualScheduler())
+            let said = phone.secondPhoneNote
+            check("a phone that can't pair says so, by name",
+                  said?.title == "\(phone.otherName)'s phone isn't connected", said?.title ?? "nil")
+            check("and what that means for letters", said?.body.contains("Letters from home") == true)
+            phone.letters = []
+            check("which never depends on there being any", phone.secondPhoneNote?.body == said?.body)
+            phone.features.letters = false
+            check("a trip with letters off doesn't mention them",
+                  phone.secondPhoneNote?.body.contains("etter") == false, phone.secondPhoneNote?.body ?? "nil")
+            snapshot.participant = .writer
+            let home = TripStore(storeKey: nil, snapshot: snapshot, ritual: SilentRitualScheduler())
+            check("the observer isn't told about a phone that isn't theirs to pair", home.secondPhoneNote == nil)
         }
 
         print("— a reset names the keys the app uses —")

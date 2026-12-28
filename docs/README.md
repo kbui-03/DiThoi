@@ -87,6 +87,7 @@ book reader). Built and run on an iPhone 16 Pro simulator (iOS 18.3).
 | J8 The two things he's told | the *never sent* block on J1, plus what `LetterDrop` structurally cannot carry |
 | J10 The one that never opened | `UndeliveredView` in `Features/Home/HomeView.swift` |
 | K1 The shelf (and between trips), K8 Archived | `Features/Trips/ShelfView.swift` |
+| *(new)* A shelved trip's pages, where it made no book | `Features/Book/PagesView.swift` — every night to read, by country; no preview, no print file |
 | K7 Finishing a trip — shelve or throw away | `Features/Trips/FinishTripView.swift` |
 | K2–K6 The next trip | `ArrivalFlow`, via `TripStore.beginNextTrip`; switches in `TripSetupView` settings |
 | *(2.5, no design)* Categories, per-day rates, repeats | `Model/Models.swift` (`SpendCategory`), `MoneyView`, `AddExpenseView` |
@@ -221,7 +222,7 @@ built app rather than the setting:
 
 What is built, what has never run and what is known to be wrong are in
 [CHANGELOG.md](CHANGELOG.md). From the repository root, the model checks run
-without a simulator — 1,901 assertions over the trip maths, the date shifting,
+without a simulator — 1,936 assertions over the trip maths, the date shifting,
 rates, settlement, letter gating and sealing, the book's arithmetic and type
 fitting, the shelf, the vault's key handling, and two stores converging through
 one loopback box:
